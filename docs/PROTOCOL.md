@@ -304,10 +304,43 @@ the wall (read 2026-12-01):
     port 1: (0,0) (128,0) (128,128) (0,128), 128 x 128 each  →   1 2
                                                                  4 3
 
-Not decoded yet: where each port's region sits on the video input
-(controller registers 0x02000024..0x0200002C and 0x02000051..0x02000057 were
-written in the capture), and NovaLCT's own saved copy of the whole screen at
-`0x05000000` ("NSSD", `NewSoftSpaceBasicAccessor`), which "Read from HW" uses.
+NovaLCT's Screen Configuration send + Save in `ledproc_capture.pcapng`
+(2026-12-01 21:46:58–21:47:14, one port, 2 × 2 cabinets of 128 px). All
+writes go to the controller (device type 0) unless marked "card":
+
+| time | address | data | NovaLCT name / meaning |
+|---|---|---|---|
+| 46:58.2 | `0x02000011` (dst FF) | `26 12 01 21 46 58` | `RtcoAddr`: the PC clock, yy mm dd hh mm ss as hex digits |
+| 47:05.7 | `0x02000018`–`1B` (dst FF) | `00` each | master/slave, redundancy, physical data groups |
+| | `0x0200004A` | `00` | `ComplexCfgScreenFlag` (not a complex screen) |
+| | `0x020000F0` | `00` | `VirtualMapAddrNew` |
+| | `0x02000028` / `2A` | `0`, `0` | `DviOffsetX/Y`: where the screen starts on the input |
+| | `0x02000024` / `26` | `256`, `256` | `DviWidth/Height`: input area used |
+| | `0x0200002C` | `256` | `RealDviWidth` |
+| | `0x02000055` / `57` | `0`, `0` | port 1 `PortOffsetX/Y` in the input area |
+| | `0x02000051` / `53` | `256`, `256` | port 1 `PortWidth/Height` |
+| | `0x03100000` | `04 00` | `NumberOfCardOrBoardInPort` (port 1: 4 cards) |
+| | `0x02000050` | `00` | port 1 `PortEnable` |
+| 47:06.2 | `0x03000000` | 4096 B | port 1 card position table (above) |
+| | card port 1 all, `0x0200009A` | `00` | `ScaleInfo` |
+| | card 0, 3, 1, 2: `0x02000017` / `19` | `128`, `128` | each card's width / height |
+| 47:06.3 | card all, `0x01000012` (res 8) | `AA` | recalculate parameters; then ~3 s pause |
+| 47:09.7 | `0x020001EC` | `00 01 00 01` | `SenderVideoEnclosing` |
+| | `0x020000AE` (dst FF) | `01` | `Sender_TopoEndCmd` |
+| | `0x020000D4` | `00 00 60 00 60` | `Sender_EnableSyncAndTotalData` |
+| 47:12.0 | `0x05066000` | 256 B "SSPE…" | `SenderModulationInfo` |
+| 47:12.1 | `0x05000000` (dst FF port FF card FFFF) | `00 00 00 00` | erase NovaLCT's saved-screen header |
+| | `0x02100000` (dst FF) | `55 00` | `Sender_ScreenConfigFlag` |
+| 47:12.3 | `0x05000000`… | 8493 B "NSSD…" | NovaLCT's own copy of the screen (for "Read from HW") |
+| 47:12.5 | save (see "Saving to flash") | | controller `0x01000001` res 6 (acked after 2.1 s), distributor, 3D |
+
+Per-port controller registers are 9 bytes apart from `PortEnableAddr`
+(`0x02000050`): enable (1), width (2), height (2), offset X (2), offset Y (2),
+for ports 1–4 (`PortOccupancy` = 9; ports 5+ use other bases). Card counts are
+2 bytes apart from `0x03100000`. All values are LE16.
+
+Not decoded: the "NSSD" blob format (`NewSoftSpaceBasicAccessor`) and the
+"SSPE" block.
 
 ### Saving to flash
 
