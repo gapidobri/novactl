@@ -303,7 +303,7 @@ same write and poll (every 100 ms, at most 60 times).
 
 On the wall, novactl's all-cards save (NovaLCT's exact frame) was kept after
 a power cycle of controller and cabinets (saved at brightness 1, came back at
-1), **even though the first poll answered ack 0 at once and never busy**. So
+1; confirmed again at 10), **even though the first poll answered ack 0 at once and never busy**. So
 the busy phase is not a reliable sign of whether it saved; only a power cycle
 is. A save addressed to one card (port 0, card 0) also never showed busy, and
 the brightness was reported as not kept; possibly only that one cabinet saved,
