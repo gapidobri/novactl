@@ -58,7 +58,7 @@ func (c *Client) SaveCardConfig(t Target) error {
 var ErrSaveTimeout = errors.New("card still busy saving to flash")
 
 // WaitSaved polls card t (a single card) the way NovaLCT does until it stops
-// answering busy. It returns how many polls answered busy. A transport error
+// answering busy, waiting interval before each poll. It returns how many polls answered busy. A transport error
 // (no reply at all) stops the wait.
 func (c *Client) WaitSaved(t Target, interval time.Duration, maxPolls int, sleep func(time.Duration)) (int, error) {
 	if t.IsBroadcast() {
@@ -69,6 +69,7 @@ func (c *Client) WaitSaved(t Target, interval time.Duration, maxPolls int, sleep
 	}
 	busy := 0
 	for i := 0; i < maxPolls; i++ {
+		sleep(interval) // NovaLCT's first poll came 64 ms after the save
 		f := &proto.Frame{Dst: t.Sender, DeviceType: proto.DevCard, Port: t.Port, Card: t.Card,
 			Op: proto.OpRead, Reserved: registerStatePackID, Addr: regRegisterState, Length: registerStateLen}
 		_, err := c.exchange(f, proto.MinLen+registerStateLen)
@@ -81,7 +82,6 @@ func (c *Client) WaitSaved(t Target, interval time.Duration, maxPolls int, sleep
 		default:
 			return busy, fmt.Errorf("polling save state: %w", err)
 		}
-		sleep(interval)
 	}
 	return busy, ErrSaveTimeout
 }

@@ -41,10 +41,10 @@ Commands:
   rcfg FILE                show a configuration saved with rcfg -o
   rcfg verify [-card N] FILE.rcfgx
                            read-only: compare a card with a NovaLCT .rcfgx
-  rcfg save [-card N | -all] [-n] [-yes]
-                           save what the cards are running now to their flash
-                           (as NovaLCT's Save). Without -yes it only shows the
-                           card's configuration; -n shows the requests
+  rcfg save [-card N] [-n] [-yes]
+                           save what every card is running now to its flash
+                           (as NovaLCT's Save), polling card N for completion.
+                           Without -yes it only shows card N's configuration
   rcfg verify -all FILE.rcfgx   same, for every card (on -port, or all ports)
   rcfg apply [-card N | -all] [-n] [-yes] [-keep-brightness] FILE.rcfgx
                            send a NovaLCT .rcfgx to one card, exactly as stored
@@ -784,27 +784,26 @@ func verifyCards(c *nova.Client, o opts, r *nova.Rcfgx) error {
 
 func saveCmd(o opts, args []string) error {
 	fs := flag.NewFlagSet("rcfg save", flag.ExitOnError)
-	card := fs.Int("card", 0, "receiving card index on -port (0-based)")
-	all := fs.Bool("all", false, "every card on -port, or on the whole controller without -port (broadcast, like NovaLCT)")
+	card := fs.Int("card", 0, "card on -port to poll for completion (0-based); the save goes to every card")
 	dry := fs.Bool("n", false, "dry run: show the requests without USB")
 	yes := fs.Bool("yes", false, "really save to flash")
 	_ = fs.Parse(args)
 	if fs.NArg() != 0 || *card < 0 || *card > 0xFFFE {
-		return errors.New("usage: novactl [-port P] rcfg save [-card N | -all] [-n] [-yes]")
+		return errors.New("usage: novactl [-port P] rcfg save [-card N] [-n] [-yes]")
 	}
-	t := firstCard(o, byte(o.sender))
-	t.Card = uint16(*card)
-	where := fmt.Sprintf("sender %d port %d card %d", t.Sender, int(t.Port)+1, t.Card)
-	probe := t // the card polled for completion, as NovaLCT does
-	if *all {
-		probe.Card = 0
-		t.Card = proto.BroadcastCard
-		where = fmt.Sprintf("every card on sender %d port %d", t.Sender, int(t.Port)+1)
-		if o.port == 0 {
-			t.Port = proto.BroadcastPort
-			where = fmt.Sprintf("every card on sender %d", t.Sender)
-		}
+	// The cards ignore a save addressed to one card (tried on the VX4S-N
+	// wall: never busy, not kept). NovaLCT sends it to every card on sender 0
+	// (port FF, card FFFF), so novactl does the same; -port narrows it to one
+	// port, which NovaLCT was not seen doing.
+	s := byte(o.sender)
+	t := nova.Target{Sender: s, DeviceType: proto.DevCard, Port: proto.BroadcastPort, Card: proto.BroadcastCard}
+	where := fmt.Sprintf("every card on sender %d", s)
+	if o.port > 0 {
+		t.Port = byte(o.port - 1)
+		where = fmt.Sprintf("every card on sender %d port %d (per-port save is untested; leave out -port to match NovaLCT)", s, o.port)
 	}
+	probe := firstCard(o, s) // the card polled for completion, as NovaLCT does
+	probe.Card = uint16(*card)
 	const pollEvery, maxPolls = 100 * time.Millisecond, 60
 
 	if *dry {
@@ -848,8 +847,8 @@ func saveCmd(o opts, args []string) error {
 	case err != nil:
 		return fmt.Errorf("%w (after %s; the save request was sent)", err, took)
 	case busy == 0:
-		fmt.Printf("Done in %s, but the card never reported busy, so it may not have written flash.\n", took)
-		fmt.Println("NovaLCT's save showed ~5 s busy on this wall. Check with a power cycle.")
+		return fmt.Errorf("the card never reported busy (%s), so it most likely did not write flash; "+
+			"NovaLCT's save showed ~5 s busy on this wall", took)
 	default:
 		fmt.Printf("Saved in %s (card busy for %d polls).\n", took, busy)
 	}

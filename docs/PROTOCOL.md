@@ -301,6 +301,11 @@ The poll is `PollingScannerRegisterAccessor.ReadRegisterState`, which reads
 `Reserved2` = 9 and a 3 s timeout, until ack 0. `novactl rcfg save` sends the
 same write and poll (every 100 ms, at most 60 times).
 
+A save addressed to one card (port 0, card 0) is ignored: on the wall it was
+acknowledged, the first poll answered 0 straight away, and the brightness was
+not kept after a power cycle. novactl therefore always sends NovaLCT's
+all-cards form.
+
 **Screen Configuration "Save"** (`Form_LEDScreenConfig.SendSaveParams`) sent
 these, all with `Reserved2` = 6 (`SpecialPackID.SAVE_PARAMS_ID`):
 

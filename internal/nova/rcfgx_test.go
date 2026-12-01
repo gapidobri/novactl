@@ -208,7 +208,7 @@ func TestSaveAndWait(t *testing.T) {
 	var slept time.Duration
 	first := Target{DeviceType: proto.DevCard, Port: 0, Card: 0}
 	busy, err := c.WaitSaved(first, 100*time.Millisecond, 10, func(d time.Duration) { slept += d })
-	if err != nil || busy != 3 || slept != 300*time.Millisecond {
+	if err != nil || busy != 3 || slept != 400*time.Millisecond {
 		t.Fatalf("busy %d slept %v err %v", busy, slept, err)
 	}
 	poll := fc.Log[len(fc.Log)-1]
