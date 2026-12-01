@@ -189,15 +189,35 @@ func TestNoReadbackAndBrightness(t *testing.T) {
 
 func TestSaveFrame(t *testing.T) {
 	b := SaveFrame(Target{Sender: 0, Port: proto.BroadcastPort, Card: proto.BroadcastCard}).EncodeRequest()
-	// 55 AA, ack 0, serial, src, dst 0, devtype 1, port FF, card FFFF, op 1, reserved 6, addr 0x01000011, len 1, data 00
-	if b[6] != 1 || b[7] != 0xFF || b[8] != 0xFF || b[9] != 0xFF || b[10] != 1 || b[11] != 6 ||
+	// as captured from NovaLCT: devtype 1, port FF, card FFFF, write, reserved 0, addr 0x01000011, len 1, data 00
+	if b[6] != 1 || b[7] != 0xFF || b[8] != 0xFF || b[9] != 0xFF || b[10] != 1 || b[11] != 0 ||
 		b[12] != 0x11 || b[13] != 0 || b[14] != 0 || b[15] != 1 || b[16] != 1 || b[18] != 0 {
 		t.Errorf("% X", b)
 	}
-	if d := SaveWait(128, 128); d != 1120*time.Millisecond {
-		t.Errorf("wait %v", d)
+}
+
+func TestSaveAndWait(t *testing.T) {
+	fc := NewFakeVX4SN()
+	c := NewClient(fc)
+	if err := c.SaveCardConfig(Target{DeviceType: proto.DevCard, Port: 0, Card: proto.BroadcastCard}); err != nil {
+		t.Fatal(err)
 	}
-	if d := SaveWait(0, 0); d != 1120*time.Millisecond {
-		t.Errorf("default wait %v", d)
+	if fc.Saves != 1 {
+		t.Fatalf("saves %d", fc.Saves)
+	}
+	var slept time.Duration
+	first := Target{DeviceType: proto.DevCard, Port: 0, Card: 0}
+	busy, err := c.WaitSaved(first, 100*time.Millisecond, 10, func(d time.Duration) { slept += d })
+	if err != nil || busy != 3 || slept != 300*time.Millisecond {
+		t.Fatalf("busy %d slept %v err %v", busy, slept, err)
+	}
+	poll := fc.Log[len(fc.Log)-1]
+	if poll.Reserved != 9 || poll.Addr != 0x02000200 || poll.Length != 256 || poll.DeviceType != proto.DevCard {
+		t.Errorf("poll %v reserved %d", poll, poll.Reserved)
+	}
+	fc.SaveBusyPolls = 100
+	_ = c.SaveCardConfig(first)
+	if _, err := c.WaitSaved(first, 0, 5, func(time.Duration) {}); err != ErrSaveTimeout {
+		t.Errorf("want timeout, got %v", err)
 	}
 }

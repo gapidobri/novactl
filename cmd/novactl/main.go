@@ -41,9 +41,10 @@ Commands:
   rcfg FILE                show a configuration saved with rcfg -o
   rcfg verify [-card N] FILE.rcfgx
                            read-only: compare a card with a NovaLCT .rcfgx
-  rcfg save [-card N | -all] -n
-                           show the save-to-flash request NovaLCT sends (dry
-                           run only until confirmed against a NovaLCT capture)
+  rcfg save [-card N | -all] [-n] [-yes]
+                           save what the cards are running now to their flash
+                           (as NovaLCT's Save). Without -yes it only shows the
+                           card's configuration; -n shows the requests
   rcfg verify -all FILE.rcfgx   same, for every card (on -port, or all ports)
   rcfg apply [-card N | -all] [-n] [-yes] [-keep-brightness] FILE.rcfgx
                            send a NovaLCT .rcfgx to one card, exactly as stored
@@ -244,7 +245,7 @@ func decodeCmd(args []string) error {
 			continue
 		}
 		if *full {
-			fmt.Printf("%s %s serial=%-3d %s\n", e.Time.Format("15:04:05.000000"), e.Device, e.Frame.Serial, e.Canonical())
+			fmt.Printf("%s %s serial=%-3d res=%d devtype=%d %s\n", e.Time.Format("15:04:05.000000"), e.Device, e.Frame.Serial, e.Frame.Reserved, e.Frame.DeviceType, e.Canonical())
 		} else {
 			fmt.Println(e.Canonical())
 		}
@@ -784,24 +785,73 @@ func verifyCards(c *nova.Client, o opts, r *nova.Rcfgx) error {
 func saveCmd(o opts, args []string) error {
 	fs := flag.NewFlagSet("rcfg save", flag.ExitOnError)
 	card := fs.Int("card", 0, "receiving card index on -port (0-based)")
-	all := fs.Bool("all", false, "every card on -port, or on the whole controller without -port")
-	dry := fs.Bool("n", false, "dry run: show the request without USB")
+	all := fs.Bool("all", false, "every card on -port, or on the whole controller without -port (broadcast, like NovaLCT)")
+	dry := fs.Bool("n", false, "dry run: show the requests without USB")
+	yes := fs.Bool("yes", false, "really save to flash")
 	_ = fs.Parse(args)
+	if fs.NArg() != 0 || *card < 0 || *card > 0xFFFE {
+		return errors.New("usage: novactl [-port P] rcfg save [-card N | -all] [-n] [-yes]")
+	}
 	t := firstCard(o, byte(o.sender))
 	t.Card = uint16(*card)
+	where := fmt.Sprintf("sender %d port %d card %d", t.Sender, int(t.Port)+1, t.Card)
+	probe := t // the card polled for completion, as NovaLCT does
 	if *all {
+		probe.Card = 0
 		t.Card = proto.BroadcastCard
+		where = fmt.Sprintf("every card on sender %d port %d", t.Sender, int(t.Port)+1)
 		if o.port == 0 {
 			t.Port = proto.BroadcastPort
+			where = fmt.Sprintf("every card on sender %d", t.Sender)
 		}
 	}
-	if !*dry {
-		return errors.New("saving to flash is not enabled yet: the request is built from NovaLCT's code " +
-			"but not yet checked against a capture of NovaLCT saving. Use -n to see it")
+	const pollEvery, maxPolls = 100 * time.Millisecond, 60
+
+	if *dry {
+		f := nova.SaveFrame(t)
+		f.Src = proto.AddrComputer
+		fmt.Printf("save request to %s (not sent):\n  % X\n  %v\n", where, f.EncodeRequest(), f)
+		fmt.Printf("then poll sender %d port %d card %d: 256-byte read of 0x02000200 (reserved 9)\n", probe.Sender, int(probe.Port)+1, probe.Card)
+		fmt.Printf("every %v until it is acknowledged with 0 (ack 1 = still writing flash), at most %d times\n", pollEvery, maxPolls)
+		return nil
 	}
-	f := nova.SaveFrame(t)
-	f.Src = proto.AddrComputer
-	fmt.Printf("save request (not sent):\n  % X\n  %v\n", f.EncodeRequest(), f)
-	fmt.Printf("then NovaLCT waits %v for a 128 x 128 cabinet (width x height x 70 / 1024 ms)\n", nova.SaveWait(128, 128))
+
+	c, closeFn, err := connect(o)
+	if err != nil {
+		return err
+	}
+	defer closeFn()
+	params, err := c.Read(probe, 0x02000000, 512)
+	if err != nil {
+		return fmt.Errorf("sender %d port %d card %d did not answer, nothing saved: %w", probe.Sender, int(probe.Port)+1, probe.Card, err)
+	}
+	p, err := nova.ParseCardParams(params)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("Card %d on port %d is running:\n%s", probe.Card, int(probe.Port)+1, p.Summary())
+	if !*yes {
+		fmt.Printf("\nThis would save what %s is running now to flash, so it stays after a power cycle.\n", where)
+		fmt.Println("Re-run with -yes to save, or -n to see the requests.")
+		return nil
+	}
+	fmt.Printf("\nSaving %s to flash...\n", where)
+	start := time.Now()
+	if err := c.SaveCardConfig(t); err != nil {
+		return fmt.Errorf("save request: %w", err)
+	}
+	busy, err := c.WaitSaved(probe, pollEvery, maxPolls, nil)
+	took := time.Since(start).Round(100 * time.Millisecond)
+	switch {
+	case errors.Is(err, nova.ErrSaveTimeout):
+		return fmt.Errorf("card still busy after %s; check it with novactl rcfg before powering off", took)
+	case err != nil:
+		return fmt.Errorf("%w (after %s; the save request was sent)", err, took)
+	case busy == 0:
+		fmt.Printf("Done in %s, but the card never reported busy, so it may not have written flash.\n", took)
+		fmt.Println("NovaLCT's save showed ~5 s busy on this wall. Check with a power cycle.")
+	default:
+		fmt.Printf("Saved in %s (card busy for %d polls).\n", took, busy)
+	}
 	return nil
 }

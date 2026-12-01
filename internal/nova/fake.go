@@ -12,6 +12,11 @@ import (
 type FakeController struct {
 	Senders []FakeSender
 	Log     []*proto.Frame
+	// SaveBusyPolls is how many save-state polls answer busy (ack 1) after a
+	// save to flash, like a real card writing its SPI flash.
+	SaveBusyPolls int
+	saveBusy      int
+	Saves         int // save-to-flash requests received
 }
 
 type FakeSender struct {
@@ -37,12 +42,13 @@ func NewFakeVX4SN() *FakeController {
 			regRedGammaTbl:   make([]byte, gammaTableLen),
 			regGreenGammaTbl: make([]byte, gammaTableLen),
 			regBlueGammaTbl:  make([]byte, gammaTableLen),
+			regRegisterState: append([]byte{0x09, 0x45, 0x04, 0x05, 0x00, 0x01}, make([]byte, registerStateLen-6)...),
 		}}
 	}
 	name := make([]byte, senderNameLen)
 	name[0], name[17] = 0xA8, 5
 	copy(name[18:], "Stage")
-	return &FakeController{Senders: []FakeSender{{
+	return &FakeController{SaveBusyPolls: 3, Senders: []FakeSender{{
 		Regs: map[uint32][]byte{
 			regModelID:       {0x2A, 0x61}, // 24874 VX4S_N
 			regSerialNumber:  {0xDE, 0xAD, 0xBE, 0xEF, 0x00, 0x00, 0x00, 0x01},
@@ -77,6 +83,11 @@ func (fc *FakeController) Exchange(req []byte, _ int) ([]byte, error) {
 	}
 	switch f.Op {
 	case proto.OpRead:
+		if f.DeviceType == proto.DevCard && f.Addr == regRegisterState && fc.saveBusy > 0 {
+			fc.saveBusy--
+			reply.Ack = 1
+			return reply.EncodeReply(), nil
+		}
 		if f.Length > DefaultMaxPacket { // VX4S-N: ack 4 for 257+ bytes
 			reply.Ack = 4
 			return reply.EncodeReply(), nil
@@ -103,6 +114,10 @@ func (fc *FakeController) Exchange(req []byte, _ int) ([]byte, error) {
 				blk[f.Addr-regRedBright] = f.Data[0]
 				regs[regRedBright] = blk
 			}
+		}
+		if f.DeviceType == proto.DevCard && f.Addr == regParamStore2Flash {
+			fc.Saves++
+			fc.saveBusy = fc.SaveBusyPolls
 		}
 		if f.Addr == regCardCountStart {
 			delete(regsets[0], f.Addr)

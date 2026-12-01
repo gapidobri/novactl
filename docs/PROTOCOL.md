@@ -283,29 +283,51 @@ Open: the file has no write that undoes `RcfgxKillMode`. Presumably the
 recompute writes at the end bring the picture back; to be confirmed on the
 first live apply.
 
-### Saving to flash (`Form_LEDScreenConfig.SaveToHWs`)
+### Saving to flash
 
-NovaLCT's Screen Configuration "Save" sends three broadcast writes, 50 ms
-apart, each with frame byte 11 (`Reserved2`) = 6 (`SpecialPackID.SAVE_PARAMS_ID`):
+Captured from NovaLCT on the VX4S-N wall (`ledproc_capture.pcapng`, 2026-12-01;
+`novactl decode -full` shows byte 11 as `res=` and byte 6 as `devtype=`).
 
-1. `SetSaveSendCardsParameters` (controller parameters, device type 0)
-2. `SetSaveDistributeParameters` (distributor)
-3. `SetParameterStore2SpiFlash`: card write `0x01000011` = `00`, to
-   0xFF / 0xFF / 0xFFFF, with a 3 s timeout. This step is skipped unless the
-   dialog asked to save to the receiving cards (`_solidify`).
+**Brightness page "Save"**: this is the save that reached the cards:
 
-After step 3 is acknowledged it waits width × height × 70 / 1024 ms
-(`SolidifyScanBordCardTimeBase` = 70; 16384 px if the size is unknown), which
-is 1.12 s for a 128 × 128 cabinet. `0x01000010` (`ParameterReloadFromSpiFlash`)
-reloads the saved config. `FrmFlashHW` (standard cabinet tool) writes `01`
-instead of `00` to `0x01000011`.
+    21:49:39.550  > write card dst=0 port=FF card=FFFF res=0 0x01000011 = 00   ack 0 at once
+    21:49:39.614  > read  card dst=0 port=0  card=0    res=9 0x02000200 len=256
+    21:49:40.114  < ack 1                    (busy: the reply takes ~0.5 s)
+                    ... 5 more polls, ~0.6 s apart, all ack 1 ...
+    21:49:45.236  < ack 0, data 09 45 04 05 00 01 ...   (done after ~5.7 s)
 
-novactl builds request 3 (`rcfg save -n`) but won't send it yet. To confirm
-first, from a NovaLCT capture of Save:
-- whether byte 11 = 6 actually appears in the USB frame
-- the value written (0 or 1)
-- how long the acknowledgement takes (novactl's default USB timeout is 1 s)
-- whether NovaLCT sends anything else to the cards around it
+The poll is `PollingScannerRegisterAccessor.ReadRegisterState`, which reads
+`REGISTERSTATE_ADDR` from the first card of the first linked port with
+`Reserved2` = 9 and a 3 s timeout, until ack 0. `novactl rcfg save` sends the
+same write and poll (every 100 ms, at most 60 times).
+
+**Screen Configuration "Save"** (`Form_LEDScreenConfig.SendSaveParams`) sent
+these, all with `Reserved2` = 6 (`SpecialPackID.SAVE_PARAMS_ID`):
+
+| device type | dst / port / card | write | what | ack after |
+|---|---|---|---|---|
+| 0 sender | FF / 0 / 0 | `0x01000001` = 00 | `SetSaveSendCardsParameters` (controller) | 2.1 s |
+| 3 distributor | FF / FF / FFFF | `0x05000000` = 00 | `SetSaveDistributeParameters` | 1 ms |
+| 4 | FF / FF / FFFF | `0x01000011` = 00 | `SetParameterSender3D` (3D settings) | 3 ms |
+
+The receiving-card step (`SetParameterStore2SpiFlash`: card write `0x01000011`
+= 00 with `Reserved2` = 6, between the distributor and 3D steps) is sent only
+when `_solidify` is set, and wasn't sent in this capture. NovaLCT's code then
+waits width × height × 70 / 1024 ms, rather than polling. `0x01000010`
+(`ParameterReloadFromSpiFlash`) reloads the saved config. `FrmFlashHW` writes
+`01` instead of `00`.
+
+**NovaLCT's .rcfgx send in the same capture** matches `rcfg apply` block for
+block (632 writes, same order and addresses). It begins with an extra
+`0x0100009D` = A5 write to card 0, 9 s before the kill-mode write. Five parts
+differ from `legend_mini.rcfgx`:
+- the two parameter-table brightness bytes carry the wall's current 25, not
+  the file's 10, as `-keep-brightness` does;
+- `0x11000100`, `0x13000100` and `0x1B000100` (256 bytes each) carry a generated
+  table (`84 07 00 00 94 07 00 00 …`) instead of the file's `FF`s.
+
+All of these are areas that can't be read back. NovaLCT probably rebuilt the
+data from the config it had loaded rather than sending the file's bytes.
 
 ## Open questions for hardware testing
 
