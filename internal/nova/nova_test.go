@@ -3,6 +3,7 @@ package nova
 import (
 	"encoding/json"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -375,5 +376,16 @@ func TestReadSplitsAtMaxPacket(t *testing.T) {
 			t.Log(f)
 		}
 		t.Error("want two 256-byte parts at 0x02000000 and 0x02000100")
+	}
+}
+
+func TestPortLayout(t *testing.T) {
+	pos, err := NewClient(NewFakeVX4SN()).PortLayout(0, 0, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []CardPos{{0, 0}, {128, 0}, {256, 0}}
+	if !slices.Equal(pos, want) {
+		t.Errorf("got %v, want %v", pos, want)
 	}
 }

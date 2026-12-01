@@ -290,6 +290,25 @@ Open: the file has no write that undoes `RcfgxKillMode`. Presumably the
 recompute writes at the end bring the picture back; to be confirmed on the
 first live apply.
 
+### Screen connection (card positions)
+
+The controller holds, per output port, a table at `0x03000000 + 4096 * port`
+(`EthernetPortScannerXAddr`, `EthernetPortOccupancy`): one entry per card in
+cabling order, LE16 X then LE16 Y of the card's area within the port's region.
+NovaLCT writes all 1024 entries (`MAX_PORT_LOADED_COUNT`), repeating the real
+cards, so only the first n (n = cards found on the port) mean anything
+(`ScreenCofigAccessor`, `SetEthernetPortScannerXY`). Cabinet sizes come from
+each card's parameter table (bytes 23/25). `novactl layout` reads both. On
+the wall (read 2026-12-01):
+
+    port 1: (0,0) (128,0) (128,128) (0,128), 128 x 128 each  →   1 2
+                                                                 4 3
+
+Not decoded yet: where each port's region sits on the video input
+(controller registers 0x02000024..0x0200002C and 0x02000051..0x02000057 were
+written in the capture), and NovaLCT's own saved copy of the whole screen at
+`0x05000000` ("NSSD", `NewSoftSpaceBasicAccessor`), which "Read from HW" uses.
+
 ### Saving to flash
 
 Captured from NovaLCT on the VX4S-N wall (`ledproc_capture.pcapng`, 2026-12-01;

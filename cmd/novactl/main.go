@@ -7,6 +7,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"maps"
 	"os"
 	"slices"
 	"strconv"
@@ -35,6 +36,8 @@ Commands:
                            hlines vlines diagonal gray aging
   colortemp [KELVIN]       read, or set colour temperature from NovaLCT's table
   screen normal|black|freeze   NovaLCT Screen Control: live video, blackout, freeze
+  layout                   screen connection: where each receiving card sits,
+                           in cabling order, per output port (read-only)
   rcfg [-card N] [-o FILE] read a receiving card's configuration (module, chip,
                            scan, cabinet size...) from card N (0-based) on -port
                            (default port 1); -o saves the raw tables as JSON
@@ -349,6 +352,29 @@ func run(o opts, cmd string, args []string) error {
 				st.Temperature.Format("°C"), st.Humidity.Format("%"), st.Voltage.Format("V"))
 		})
 
+	case "layout":
+		ports, err := cardsOnPorts(c, s, o.probe)
+		if err != nil {
+			return err
+		}
+		for _, pc := range ports {
+			if o.port > 0 && pc.Port != o.port {
+				continue
+			}
+			pos, err := c.PortLayout(s, byte(pc.Port-1), pc.Count)
+			if err != nil {
+				return fmt.Errorf("port %d layout: %w", pc.Port, err)
+			}
+			fmt.Printf("port %d: %d cards, in connection order (x, y in the port's area):\n", pc.Port, pc.Count)
+			for i, p := range pos {
+				size := ""
+				if b, err := c.Read(nova.Card(s, byte(pc.Port-1), uint16(i)), 0x02000017, 4); err == nil {
+					size = fmt.Sprintf("  %d x %d px", int(b[0])|int(b[1])<<8, int(b[2])|int(b[3])<<8)
+				}
+				fmt.Printf("  card %-3d at %-12v%s\n", i+1, p, size)
+			}
+			fmt.Print(layoutGrid(pos))
+		}
 	case "brightness":
 		if len(args) == 0 {
 			v, err := c.Brightness(firstCard(o, s))
@@ -505,6 +531,38 @@ func cardsOnPorts(c *nova.Client, s byte, probe bool) ([]nova.PortCards, error) 
 		return nil, err
 	}
 	return c.ProbeCards(s, portsFor(ci.Model()), 128), nil
+}
+
+// layoutGrid draws the cards of one port as a grid of connection numbers.
+func layoutGrid(pos []nova.CardPos) string {
+	xs, ys := map[int]bool{}, map[int]bool{}
+	for _, p := range pos {
+		xs[p.X], ys[p.Y] = true, true
+	}
+	sx, sy := slices.Sorted(maps.Keys(xs)), slices.Sorted(maps.Keys(ys))
+	if len(sx) > 40 || len(sy) > 40 {
+		return ""
+	}
+	cell := map[nova.CardPos]string{}
+	for i, p := range pos {
+		if cell[p] != "" {
+			cell[p] += "+"
+		}
+		cell[p] += strconv.Itoa(i + 1)
+	}
+	var sb strings.Builder
+	for _, y := range sy {
+		sb.WriteString(" ")
+		for _, x := range sx {
+			v := cell[nova.CardPos{X: x, Y: y}]
+			if v == "" {
+				v = "."
+			}
+			fmt.Fprintf(&sb, " %4s", v)
+		}
+		sb.WriteString("\n")
+	}
+	return sb.String()
 }
 
 func forEachCard(c *nova.Client, s byte, probe bool, fn func(port, idx int, t nova.Target)) error {
