@@ -339,6 +339,15 @@ Per-port controller registers are 9 bytes apart from `PortEnableAddr`
 for ports 1–4 (`PortOccupancy` = 9; ports 5+ use other bases). Card counts are
 2 bytes apart from `0x03100000`. All values are LE16.
 
+`novactl layout set` sends the rows above that it needs (screen offset and
+size, each port's area, card counts and positions, recalculate, video
+enclosing, topology end), in that order, and skips the clock, redundancy
+settings, cabinet sizes (already in the cards), "SSPE" and "NSSD". So after a
+novactl layout change NovaLCT's "Read from HW" still shows its own last copy.
+`layout save` sends only the controller save (`0x01000001`, reserved 6); the
+VX4S-N acknowledged it after 2.1 s, so novactl waits up to 5 s.
+Untested on hardware yet.
+
 Not decoded: the "NSSD" blob format (`NewSoftSpaceBasicAccessor`) and the
 "SSPE" block.
 

@@ -7,7 +7,6 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"maps"
 	"os"
 	"slices"
 	"strconv"
@@ -36,8 +35,11 @@ Commands:
                            hlines vlines diagonal gray aging
   colortemp [KELVIN]       read, or set colour temperature from NovaLCT's table
   screen normal|black|freeze   NovaLCT Screen Control: live video, blackout, freeze
-  layout                   screen connection: where each receiving card sits,
-                           in cabling order, per output port (read-only)
+  layout [-o FILE]         screen connection: which cabinet (PORT.CARD, card =
+                           cabling order) is where, as a grid (read-only)
+  layout set [-n] [-yes] FILE
+                           send a layout grid to the controller (live only)
+  layout save [-n] [-yes]  save the controller's settings to its flash
   rcfg [-card N] [-o FILE] read a receiving card's configuration (module, chip,
                            scan, cabinet size...) from card N (0-based) on -port
                            (default port 1); -o saves the raw tables as JSON
@@ -262,6 +264,8 @@ func run(o opts, cmd string, args []string) error {
 		return decodeCmd(args)
 	case "usbprobe":
 		return usbProbe(o)
+	case "layout":
+		return layoutCmd(o, args)
 	case "rcfg":
 		if len(args) > 0 && (args[0] == "apply" || args[0] == "verify") {
 			return rcfgxCmd(o, args[0], args[1:])
@@ -352,29 +356,6 @@ func run(o opts, cmd string, args []string) error {
 				st.Temperature.Format("°C"), st.Humidity.Format("%"), st.Voltage.Format("V"))
 		})
 
-	case "layout":
-		ports, err := cardsOnPorts(c, s, o.probe)
-		if err != nil {
-			return err
-		}
-		for _, pc := range ports {
-			if o.port > 0 && pc.Port != o.port {
-				continue
-			}
-			pos, err := c.PortLayout(s, byte(pc.Port-1), pc.Count)
-			if err != nil {
-				return fmt.Errorf("port %d layout: %w", pc.Port, err)
-			}
-			fmt.Printf("port %d: %d cards, in connection order (x, y in the port's area):\n", pc.Port, pc.Count)
-			for i, p := range pos {
-				size := ""
-				if b, err := c.Read(nova.Card(s, byte(pc.Port-1), uint16(i)), 0x02000017, 4); err == nil {
-					size = fmt.Sprintf("  %d x %d px", int(b[0])|int(b[1])<<8, int(b[2])|int(b[3])<<8)
-				}
-				fmt.Printf("  card %-3d at %-12v%s\n", i+1, p, size)
-			}
-			fmt.Print(layoutGrid(pos))
-		}
 	case "brightness":
 		if len(args) == 0 {
 			v, err := c.Brightness(firstCard(o, s))
@@ -533,36 +514,172 @@ func cardsOnPorts(c *nova.Client, s byte, probe bool) ([]nova.PortCards, error) 
 	return c.ProbeCards(s, portsFor(ci.Model()), 128), nil
 }
 
-// layoutGrid draws the cards of one port as a grid of connection numbers.
-func layoutGrid(pos []nova.CardPos) string {
-	xs, ys := map[int]bool{}, map[int]bool{}
-	for _, p := range pos {
-		xs[p.X], ys[p.Y] = true, true
+func layoutCmd(o opts, args []string) error {
+	sub := ""
+	if len(args) > 0 && (args[0] == "set" || args[0] == "save") {
+		sub, args = args[0], args[1:]
 	}
-	sx, sy := slices.Sorted(maps.Keys(xs)), slices.Sorted(maps.Keys(ys))
-	if len(sx) > 40 || len(sy) > 40 {
-		return ""
-	}
-	cell := map[nova.CardPos]string{}
-	for i, p := range pos {
-		if cell[p] != "" {
-			cell[p] += "+"
+	fs := flag.NewFlagSet("layout "+sub, flag.ExitOnError)
+	out := fs.String("o", "", "write the layout to this file (edit it and use layout set)")
+	dry := fs.Bool("n", false, "dry run: show the requests without USB")
+	yes := fs.Bool("yes", false, "really write to the controller")
+	_ = fs.Parse(args)
+	s := byte(o.sender)
+
+	if sub == "save" {
+		if *dry {
+			f := nova.SaveControllerFrame()
+			f.Src = proto.AddrComputer
+			fmt.Printf("controller save request (not sent):\n  % X\n  %v\n", f.EncodeRequest(), f)
+			return nil
 		}
-		cell[p] += strconv.Itoa(i + 1)
+		if !*yes {
+			fmt.Println("This saves the controller's current settings (including the layout) to its flash,")
+			fmt.Println("like NovaLCT's Screen Configuration Save. Re-run with -yes, or -n to see the request.")
+			return nil
+		}
+		o.timeout = max(o.timeout, 5*time.Second) // NovaLCT's took 2.1 s to be acknowledged
+		c, closeFn, err := connect(o)
+		if err != nil {
+			return err
+		}
+		defer closeFn()
+		start := time.Now()
+		if err := c.SaveController(); err != nil {
+			return fmt.Errorf("controller save: %w", err)
+		}
+		fmt.Printf("Controller saved (acknowledged after %s). Power-cycle the controller to check.\n", time.Since(start).Round(100*time.Millisecond))
+		return nil
 	}
-	var sb strings.Builder
-	for _, y := range sy {
-		sb.WriteString(" ")
-		for _, x := range sx {
-			v := cell[nova.CardPos{X: x, Y: y}]
-			if v == "" {
-				v = "."
+	if sub == "set" && fs.NArg() != 1 || sub == "" && fs.NArg() != 0 {
+		return errors.New("usage: novactl layout [-o FILE] | layout set [-n] [-yes] FILE | layout save [-n] [-yes]")
+	}
+
+	var want *nova.ScreenLayout
+	var grid [][]nova.Slot
+	var offX, offY int
+	if sub == "set" {
+		text, err := os.ReadFile(fs.Arg(0))
+		if err != nil {
+			return err
+		}
+		if grid, offX, offY, err = nova.ParseLayoutGrid(string(text)); err != nil {
+			return fmt.Errorf("%s: %w", fs.Arg(0), err)
+		}
+		if *dry { // dry run: assume 128 px cabinets unless the wall says otherwise
+			if want, err = nova.BuildLayout(grid, 128, 128, offX, offY); err != nil {
+				return err
 			}
-			fmt.Fprintf(&sb, " %4s", v)
+			fmt.Printf("Dry run, assuming 128 x 128 px cabinets (a live run uses the cards' size):\n%s", want.FormatGrid())
+			printLayoutWrites(want.Writes(s))
+			return nil
 		}
-		sb.WriteString("\n")
 	}
-	return sb.String()
+
+	c, closeFn, err := connect(o)
+	if err != nil {
+		return err
+	}
+	defer closeFn()
+	ports, err := cardsOnPorts(c, s, o.probe)
+	if err != nil {
+		return err
+	}
+	if len(ports) == 0 {
+		return errors.New("no receiving cards found")
+	}
+	counts := map[int]int{}
+	cabW, cabH := 0, 0
+	for _, pc := range ports {
+		counts[pc.Port] = pc.Count
+		for i := range pc.Count {
+			b, err := c.Read(nova.Card(s, byte(pc.Port-1), uint16(i)), 0x02000017, 4)
+			if err != nil {
+				return fmt.Errorf("port %d card %d size: %w", pc.Port, i+1, err)
+			}
+			w, h := int(b[0])|int(b[1])<<8, int(b[2])|int(b[3])<<8
+			if cabW == 0 {
+				cabW, cabH = w, h
+			} else if w != cabW || h != cabH {
+				return fmt.Errorf("port %d card %d is %d x %d px, others %d x %d: mixed cabinets are not supported", pc.Port, i+1, w, h, cabW, cabH)
+			}
+		}
+	}
+	cur, curErr := c.ReadScreenLayout(s, counts, cabW, cabH)
+	if sub == "" {
+		if curErr != nil {
+			return fmt.Errorf("current layout: %w", curErr)
+		}
+		fmt.Print(cur.FormatGrid())
+		for _, p := range cur.Ports {
+			fmt.Printf("# port %d: %d cards, area %d x %d at (%d, %d)\n", p.Port, len(p.Cards), p.W, p.H, p.X, p.Y)
+		}
+		if *out != "" {
+			if err := os.WriteFile(*out, []byte(cur.FormatGrid()), 0o644); err != nil {
+				return err
+			}
+			fmt.Printf("wrote %s\n", *out)
+		}
+		return nil
+	}
+
+	if want, err = nova.BuildLayout(grid, cabW, cabH, offX, offY); err != nil {
+		return err
+	}
+	for _, p := range want.Ports {
+		if counts[p.Port] != len(p.Cards) {
+			return fmt.Errorf("layout has %d cabinets on port %d, the wall has %d", len(p.Cards), p.Port, counts[p.Port])
+		}
+	}
+	for p, n := range counts {
+		if !slices.ContainsFunc(want.Ports, func(r nova.PortRegion) bool { return r.Port == p }) {
+			return fmt.Errorf("port %d has %d cards but isn't in the layout", p, n)
+		}
+	}
+	if curErr == nil {
+		fmt.Printf("Current:\n%s\n", cur.FormatGrid())
+	} else {
+		fmt.Printf("Current layout could not be read as a grid (%v)\n\n", curErr)
+	}
+	fmt.Printf("New:\n%s", want.FormatGrid())
+	ws := want.Writes(s)
+	printLayoutWrites(ws)
+	if !*yes {
+		fmt.Println("\nRe-run with -yes to send (live only; layout save -yes keeps it), or -n for a dry run.")
+		return nil
+	}
+	fmt.Println("\nSending...")
+	if err := c.ApplyLayout(ws, nil, nil); err != nil {
+		return fmt.Errorf("layout stopped: %w", err)
+	}
+	back, err := c.ReadScreenLayout(s, counts, cabW, cabH)
+	if err != nil {
+		return fmt.Errorf("sent, but reading back failed: %w", err)
+	}
+	if back.FormatGrid() != want.FormatGrid() {
+		return fmt.Errorf("sent, but the controller reads back differently:\n%s", back.FormatGrid())
+	}
+	fmt.Println("Sent and read back OK. Not saved: check the wall, then novactl layout save -yes")
+	fmt.Println("(until saved, a controller power cycle should bring back the saved layout).")
+	return nil
+}
+
+func printLayoutWrites(ws []nova.LayoutWrite) {
+	fmt.Println("\nRequests:")
+	for _, w := range ws {
+		d := fmt.Sprintf("% X", w.Data)
+		if len(w.Data) > 8 {
+			d = fmt.Sprintf("%d bytes", len(w.Data))
+		}
+		extra := ""
+		if w.Reserved != 0 {
+			extra += fmt.Sprintf(" (reserved %d)", w.Reserved)
+		}
+		if w.After > 0 {
+			extra += fmt.Sprintf(", then wait %v", w.After)
+		}
+		fmt.Printf("  0x%08X  %-14s %s%s\n", w.Addr, d, w.What, extra)
+	}
 }
 
 func forEachCard(c *nova.Client, s byte, probe bool, fn func(port, idx int, t nova.Target)) error {

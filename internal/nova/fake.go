@@ -56,14 +56,19 @@ func NewFakeVX4SN() *FakeController {
 			regSenderMCUVer:  {0x04, 0x06, 0x02, 0x00},
 			regSenderFPGAVer: {0x04, 0x07, 0x00, 0x00},
 			regVersionWay:    {0x55},
-			regPortCoords: func() []byte { // ports 1-2: cards left to right, 128 px apart
+			// one 5 x 1 row of 128 px cabinets: port 1 = 3 cards, then port 2 = 2 cards
+			regPortCoords: func() []byte {
 				b := make([]byte, 2*portCoordsSize)
-				for i := 0; i < 2*portCoordsSize/4; i++ {
-					b[4*i] = byte(i % 3 * 128)
-					b[4*i+1] = byte(i % 3 * 128 >> 8)
+				for i := 0; i < portCoordsSize/4; i++ {
+					copy(b[4*i:], le16(i%3*128))
+					copy(b[portCoordsSize+4*i:], le16(i%2*128))
 				}
 				return b
 			}(),
+			regDviOffsetX: {0, 0},
+			regDviOffsetY: {0, 0},
+			regPortEnable: append(append([]byte{0}, append(append(le16(384), le16(128)...), append(le16(0), le16(0)...)...)...),
+				append([]byte{0}, append(append(le16(256), le16(128)...), append(le16(384), le16(0)...)...)...)...),
 			regSenderVersionInfo: func() []byte {
 				b := make([]byte, senderVersionInfoLen)
 				copy(b[4:], []byte{4, 6, 3, 1})
