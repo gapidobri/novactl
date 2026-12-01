@@ -41,6 +41,9 @@ Commands:
   rcfg FILE                show a configuration saved with rcfg -o
   rcfg verify [-card N] FILE.rcfgx
                            read-only: compare a card with a NovaLCT .rcfgx
+  rcfg save [-card N | -all] -n
+                           show the save-to-flash request NovaLCT sends (dry
+                           run only until confirmed against a NovaLCT capture)
   rcfg verify -all FILE.rcfgx   same, for every card (on -port, or all ports)
   rcfg apply [-card N | -all] [-n] [-yes] [-keep-brightness] FILE.rcfgx
                            send a NovaLCT .rcfgx to one card, exactly as stored
@@ -258,6 +261,9 @@ func run(o opts, cmd string, args []string) error {
 	case "rcfg":
 		if len(args) > 0 && (args[0] == "apply" || args[0] == "verify") {
 			return rcfgxCmd(o, args[0], args[1:])
+		}
+		if len(args) > 0 && args[0] == "save" {
+			return saveCmd(o, args[1:])
 		}
 	}
 	sub := flag.NewFlagSet(cmd, flag.ExitOnError)
@@ -772,5 +778,30 @@ func verifyCards(c *nova.Client, o opts, r *nova.Rcfgx) error {
 	if bad > 0 {
 		return fmt.Errorf("%d card(s) differ from the file beyond brightness", bad)
 	}
+	return nil
+}
+
+func saveCmd(o opts, args []string) error {
+	fs := flag.NewFlagSet("rcfg save", flag.ExitOnError)
+	card := fs.Int("card", 0, "receiving card index on -port (0-based)")
+	all := fs.Bool("all", false, "every card on -port, or on the whole controller without -port")
+	dry := fs.Bool("n", false, "dry run: show the request without USB")
+	_ = fs.Parse(args)
+	t := firstCard(o, byte(o.sender))
+	t.Card = uint16(*card)
+	if *all {
+		t.Card = proto.BroadcastCard
+		if o.port == 0 {
+			t.Port = proto.BroadcastPort
+		}
+	}
+	if !*dry {
+		return errors.New("saving to flash is not enabled yet: the request is built from NovaLCT's code " +
+			"but not yet checked against a capture of NovaLCT saving. Use -n to see it")
+	}
+	f := nova.SaveFrame(t)
+	f.Src = proto.AddrComputer
+	fmt.Printf("save request (not sent):\n  % X\n  %v\n", f.EncodeRequest(), f)
+	fmt.Printf("then NovaLCT waits %v for a 128 x 128 cabinet (width x height x 70 / 1024 ms)\n", nova.SaveWait(128, 128))
 	return nil
 }

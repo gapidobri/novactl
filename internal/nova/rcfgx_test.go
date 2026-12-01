@@ -186,3 +186,18 @@ func TestNoReadbackAndBrightness(t *testing.T) {
 		t.Error("WithBrightness modified the original")
 	}
 }
+
+func TestSaveFrame(t *testing.T) {
+	b := SaveFrame(Target{Sender: 0, Port: proto.BroadcastPort, Card: proto.BroadcastCard}).EncodeRequest()
+	// 55 AA, ack 0, serial, src, dst 0, devtype 1, port FF, card FFFF, op 1, reserved 6, addr 0x01000011, len 1, data 00
+	if b[6] != 1 || b[7] != 0xFF || b[8] != 0xFF || b[9] != 0xFF || b[10] != 1 || b[11] != 6 ||
+		b[12] != 0x11 || b[13] != 0 || b[14] != 0 || b[15] != 1 || b[16] != 1 || b[18] != 0 {
+		t.Errorf("% X", b)
+	}
+	if d := SaveWait(128, 128); d != 1120*time.Millisecond {
+		t.Errorf("wait %v", d)
+	}
+	if d := SaveWait(0, 0); d != 1120*time.Millisecond {
+		t.Errorf("default wait %v", d)
+	}
+}

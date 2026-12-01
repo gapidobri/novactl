@@ -283,6 +283,30 @@ Open: the file has no write that undoes `RcfgxKillMode`. Presumably the
 recompute writes at the end bring the picture back; to be confirmed on the
 first live apply.
 
+### Saving to flash (`Form_LEDScreenConfig.SaveToHWs`)
+
+NovaLCT's Screen Configuration "Save" sends three broadcast writes, 50 ms
+apart, each with frame byte 11 (`Reserved2`) = 6 (`SpecialPackID.SAVE_PARAMS_ID`):
+
+1. `SetSaveSendCardsParameters` (controller parameters, device type 0)
+2. `SetSaveDistributeParameters` (distributor)
+3. `SetParameterStore2SpiFlash`: card write `0x01000011` = `00`, to
+   0xFF / 0xFF / 0xFFFF, with a 3 s timeout. This step is skipped unless the
+   dialog asked to save to the receiving cards (`_solidify`).
+
+After step 3 is acknowledged it waits width × height × 70 / 1024 ms
+(`SolidifyScanBordCardTimeBase` = 70; 16384 px if the size is unknown), which
+is 1.12 s for a 128 × 128 cabinet. `0x01000010` (`ParameterReloadFromSpiFlash`)
+reloads the saved config. `FrmFlashHW` (standard cabinet tool) writes `01`
+instead of `00` to `0x01000011`.
+
+novactl builds request 3 (`rcfg save -n`) but won't send it yet. To confirm
+first, from a NovaLCT capture of Save:
+- whether byte 11 = 6 actually appears in the USB frame
+- the value written (0 or 1)
+- how long the acknowledgement takes (novactl's default USB timeout is 1 s)
+- whether NovaLCT sends anything else to the cards around it
+
 ## Open questions for hardware testing
 
 1. VX1000: everything above.
