@@ -847,8 +847,10 @@ func saveCmd(o opts, args []string) error {
 	case err != nil:
 		return fmt.Errorf("%w (after %s; the save request was sent)", err, took)
 	case busy == 0:
-		return fmt.Errorf("the card never reported busy (%s), so it most likely did not write flash; "+
-			"NovaLCT's save showed ~5 s busy on this wall", took)
+		// Seen on the VX4S-N wall: no busy reply, yet the save was kept
+		// after a power cycle. NovaLCT's save once showed ~5 s busy.
+		fmt.Printf("Saved (acknowledged in %s; the card did not report busy, which on this wall\n", took)
+		fmt.Println("still meant it saved. Power-cycle to be sure.)")
 	default:
 		fmt.Printf("Saved in %s (card busy for %d polls).\n", took, busy)
 	}

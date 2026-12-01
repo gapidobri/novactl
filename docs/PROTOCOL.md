@@ -301,18 +301,13 @@ The poll is `PollingScannerRegisterAccessor.ReadRegisterState`, which reads
 `Reserved2` = 9 and a 3 s timeout, until ack 0. `novactl rcfg save` sends the
 same write and poll (every 100 ms, at most 60 times).
 
-A save addressed to one card (port 0, card 0) is ignored: on the wall it was
-acknowledged, the first poll answered 0 straight away, and the brightness was
-not kept after a power cycle. novactl therefore always sends NovaLCT's
-all-cards form.
-
-NovaLCT's exact all-cards frame was also ignored (first poll ack 0 at once)
-until the controller and cabinets were power-cycled; after that `rcfg save`
-worked. Before the power cycle the cards had had `rcfg apply` (which starts
-with kill mode `0x010000FA` = 5A) and two ignored single-card saves. Unconfirmed
-suspect: apply leaves the cards in config mode. NovaLCT, after its own send,
-wrote `0x01000012` = AA with reserved 8 (`ScreenCofigAccessor.SendRecaculateParameters`),
-and its later save worked; novactl's apply doesn't send that.
+On the wall, novactl's all-cards save (NovaLCT's exact frame) was kept after
+a power cycle of controller and cabinets (saved at brightness 1, came back at
+1), **even though the first poll answered ack 0 at once and never busy**. So
+the busy phase is not a reliable sign of whether it saved; only a power cycle
+is. A save addressed to one card (port 0, card 0) also never showed busy, and
+the brightness was reported as not kept; possibly only that one cabinet saved,
+so this is unconfirmed. novactl always sends NovaLCT's all-cards form.
 
 **Screen Configuration "Save"** (`Form_LEDScreenConfig.SendSaveParams`) sent
 these, all with `Reserved2` = 6 (`SpecialPackID.SAVE_PARAMS_ID`):
