@@ -214,6 +214,13 @@ VX4S-N (USB product string "Nova VX4SN", USB serial "00000000001B"), Nov 2026:
   register 0x06 reads 0xA8, taking the new limit from the LE16 at 0x07
   (`ControllerProcessor.ReadMaxPackageSize`). novactl doesn't check this
   and always uses 256.
+- **Commands confirmed on the wall (2026-12-01, 4 cards, model 0x4509, FPGA/MCU
+  4.5.0.0; controller MCU/FPGA 1.1.0.0):** `versions`, `status` (29–33 °C,
+  4.4–4.5 V), `test` patterns, `colortemp`, `screen black|freeze|normal`,
+  `brightness`, `rcfg`/`verify`/`apply`/`save`. The front-panel brightness
+  shows up in the cards' brightness register.
+- Occasionally the first card read of a run gets no reply, so a port probed as
+  empty; card probing now retries the first card once.
 - **Speed:** the reply arrives within 1 ms and no CSW follows. novactl used
   to poll 50 ms for that CSW after every request (about 35 s per apply).
   It now stops polling after the first miss: a full verify takes 1.1 s.
@@ -342,9 +349,9 @@ data from the config it had loaded rather than sending the file's bytes.
 1. VX1000: everything above.
 2. Receiving-card firmware version register: `0x08000004` / `0x09000004`
    (NovaLCT) vs `0x00000002` (novasun).
-3. Whether the VX front-panel brightness is a separate controller-side
-   setting that overrides the receiving-card value. Not found in NovaLCT's
-   USB code yet.
+3. ~~Whether the front-panel brightness overrides the cards~~: on the
+   VX4S-N, changing it on the front panel changes the brightness novactl reads
+   from the cards (0x02000001), so it is the same value.
 4. Card config: compare `novactl rcfg` with NovaLCT's Receiving Card tab
    and a capture of NovaLCT's "Read from receiving card". (Read size is
    resolved: 256 per request, see "Observed on hardware".)

@@ -303,7 +303,13 @@ func (c *Client) ProbeCards(sender byte, ports, maxPerPort int) []PortCards {
 	for p := 0; p < ports; p++ {
 		n := 0
 		for ; n < maxPerPort; n++ {
-			if _, err := c.Read(Card(sender, byte(p), uint16(n)), regCardModelID, 2); err != nil {
+			_, err := c.Read(Card(sender, byte(p), uint16(n)), regCardModelID, 2)
+			if err != nil && n == 0 {
+				// the first read in a process occasionally gets no reply on the
+				// VX4S-N; retry once so a port isn't reported empty
+				_, err = c.Read(Card(sender, byte(p), uint16(n)), regCardModelID, 2)
+			}
+			if err != nil {
 				break
 			}
 		}
