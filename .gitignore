@@ -1,0 +1,10 @@
+NovaLCT/
+decompiled/
+/novactl
+.DS_Store
+# hardware session output (captures, card dumps, customer config files, logs)
+*.pcapng
+card*.json
+*.rcfgx
+probe-*.txt
+terminal_out.txt
