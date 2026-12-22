@@ -66,6 +66,13 @@ type fade struct {
 	next     time.Time // when the next step is due
 }
 
+// settings is what Configuration mode can change.
+type settings struct {
+	bri            byte
+	rgb            nova.RGB
+	unsaved, saved bool
+}
+
 // Engine owns the connection. Everything below mu is touched only by the Run
 // goroutine; commands reach it through cmds.
 type Engine struct {
@@ -74,6 +81,9 @@ type Engine struct {
 	notify func()
 	cmds   chan func()
 	done   chan struct{}
+	// OnLevel, if set before Run, gets the wall's brightness in percent at
+	// each step of a fade.
+	OnLevel func(percent float64)
 
 	mu         sync.Mutex
 	state      State
@@ -87,8 +97,13 @@ type Engine struct {
 	bri     byte
 	briOK   bool
 	fade    *fade
-	want    string // serial of the controller to come back to
-	pick    string // device ID the user picked
+	rgb     nova.RGB
+	rgbOK   bool
+	entry   *settings // what Revert goes back to; nil outside Configuration mode
+	rgbLog  time.Time // when the newest log line became a colour change; zero = it isn't one
+	rgbFrom nova.RGB  // where that line starts
+	want    string    // serial of the controller to come back to
+	pick    string    // device ID the user picked
 	scan    chan scanResult
 	scanned bool
 	now     func() time.Time
@@ -106,7 +121,7 @@ func New(f Finder, t Timing, notify func()) *Engine {
 	}
 	e := &Engine{find: f, t: t, notify: notify, cmds: make(chan func(), 32), done: make(chan struct{}),
 		scan: make(chan scanResult, 1), now: time.Now}
-	e.s = State{Phase: Searching, Brightness: -1, Devices: []Device{}}
+	e.s = State{Phase: Searching, Brightness: -1, Red: -1, Green: -1, Blue: -1, Pattern: "off", Devices: []Device{}}
 	e.publish()
 	return e
 }
@@ -133,6 +148,7 @@ func (e *Engine) publish() {
 	}
 	s.Log = append([]LogEntry{}, e.log...)
 	s.Devices = append([]Device{}, e.s.Devices...)
+	s.Config, s.Changes = e.entry != nil, e.changes()
 	now := e.now()
 	temp := buildHistory(e.cards, now, func(s sample) float64 { return s.temp }, 20)
 	volt := buildHistory(e.cards, now, func(s sample) float64 { return s.volt }, 0.6)
@@ -145,6 +161,7 @@ func (e *Engine) publish() {
 }
 
 func (e *Engine) logf(level, format string, args ...any) {
+	e.rgbLog = time.Time{}
 	l := LogEntry{Time: e.now().Format("15:04:05"), Text: fmt.Sprintf(format, args...), Level: level}
 	e.log = slices.Insert(e.log, 0, l)
 	if len(e.log) > e.t.maxLogSize {
@@ -343,9 +360,11 @@ func (e *Engine) open(id string) {
 	if !same { // a different wall
 		e.cards = nil
 		e.s.Width, e.s.Height, e.s.Unsaved = 0, 0, false
+		e.entry = nil
 	}
 	e.briOK, e.s.Brightness, e.s.Saved = false, -1, false
-	e.s.Screen, e.s.ColorTemp, e.s.Gamma, e.s.Firmware = ScreenUnknown, "", 0, ""
+	e.s.Screen, e.s.Pattern, e.s.Gamma, e.s.Firmware = ScreenUnknown, "off", 0, ""
+	e.rgbOK, e.s.ColorTemp, e.s.Kelvin, e.s.Red, e.s.Green, e.s.Blue = false, "", 0, -1, -1, -1
 	e.s.Device, e.s.Phase, e.s.Problem = &d, Reading, ""
 	if !slices.ContainsFunc(e.s.Devices, func(x Device) bool { return x.ID == d.ID }) {
 		e.s.Devices = append(e.s.Devices, d)
@@ -705,11 +724,10 @@ func (e *Engine) readLevels() {
 		e.bri, e.briOK, e.s.Brightness = v, true, percent(v)
 	}
 	if v, err := e.c.ChannelBrightness(p.target()); err == nil {
-		if k, ok := nova.DefaultColorTemps.Reverse(v); ok {
-			e.s.ColorTemp = fmt.Sprintf("%d K", k)
-		} else {
-			e.s.ColorTemp = fmt.Sprintf("Custom %d / %d / %d", v.R, v.G, v.B)
+		if e.rgbOK && v != e.rgb {
+			e.logf("", "Colour changed outside NovaCTL, %s to %s", colorName(e.rgb), colorName(v))
 		}
+		e.gotColor(v)
 	}
 	e.readScreen(p)
 }
@@ -719,6 +737,7 @@ func (e *Engine) readScreen(p *card) {
 	if err != nil {
 		return
 	}
+	e.s.Pattern = st.Test.String()
 	switch {
 	case st.Black:
 		e.s.Screen = ScreenBlack
@@ -817,6 +836,7 @@ func (e *Engine) SetBrightness(pct int, perPercent time.Duration) error {
 			now := e.now()
 			over := time.Duration(math.Abs(float64(to)-float64(e.bri)) * 100 / 255 * float64(perPercent))
 			e.fade, e.s.Fading = &fade{from: e.bri, to: to, start: now, length: over, next: now}, true
+			e.reportLevel()
 			return nil
 		}
 		e.fade, e.s.Fading = nil, false
@@ -842,7 +862,14 @@ func (e *Engine) fadeStep() error {
 		return fmt.Errorf("brightness: %w", err)
 	}
 	e.bri = v
+	e.reportLevel()
 	return nil
+}
+
+func (e *Engine) reportLevel() {
+	if e.OnLevel != nil {
+		e.OnLevel(float64(e.bri) * 100 / 255)
+	}
 }
 
 // finishBrightness writes v and reads it back: writes to all cards aren't
@@ -898,30 +925,38 @@ func (e *Engine) SetScreen(mode string) error {
 // Save stores the cards' current settings in their flash.
 func (e *Engine) Save() error {
 	return e.command(func() error {
-		p := e.probe()
-		if p == nil {
-			return errors.New("can't save: no card replies")
-		}
-		if e.s.Screen != ScreenNormal { // it might come back black after a power cycle
-			return errors.New("return the screen to Normal before saving")
-		}
-		if e.fade != nil { // it would store a level on the way
-			return errors.New("wait for the fade to end before saving")
-		}
-		e.s.Saving = true
-		e.publish()
-		defer func() { e.s.Saving = false }()
-		// Exactly NovaLCT's frame: controller 0, every port, every card. Other
-		// forms were ignored by the wall.
-		all := nova.Target{Sender: 0, DeviceType: proto.DevCard, Port: proto.BroadcastPort, Card: proto.BroadcastCard}
-		if err := e.c.SaveCardConfig(all); err != nil {
-			return fmt.Errorf("save: %w", err)
-		}
-		if _, err := e.c.WaitSaved(p.target(), e.t.SavePoll, e.t.SavePolls, nil); err != nil {
-			return fmt.Errorf("save: %w", err)
-		}
-		e.s.Unsaved, e.s.Saved = false, true
-		e.logf("", "Saved to flash")
-		return nil
+		return e.save()
 	})
+}
+
+func (e *Engine) save() error {
+	p := e.probe()
+	if p == nil {
+		return errors.New("can't save: no card replies")
+	}
+	if e.s.Screen != ScreenNormal { // it might come back black after a power cycle
+		return errors.New("return the screen to Normal before saving")
+	}
+	if e.fade != nil { // it would store a level on the way
+		return errors.New("wait for the fade to end before saving")
+	}
+	e.s.Saving = true
+	e.publish()
+	defer func() { e.s.Saving = false }()
+	// Exactly NovaLCT's frame: controller 0, every port, every card. Other
+	// forms were ignored by the wall.
+	all := nova.Target{Sender: 0, DeviceType: proto.DevCard, Port: proto.BroadcastPort, Card: proto.BroadcastCard}
+	if err := e.c.SaveCardConfig(all); err != nil {
+		return fmt.Errorf("save: %w", err)
+	}
+	if _, err := e.c.WaitSaved(p.target(), e.t.SavePoll, e.t.SavePolls, nil); err != nil {
+		return fmt.Errorf("save: %w", err)
+	}
+	e.s.Unsaved, e.s.Saved = false, true
+	if e.entry != nil { // the saved state is what Revert goes back to now
+		now := e.current()
+		e.entry = &now
+	}
+	e.logf("", "Saved to flash")
+	return nil
 }

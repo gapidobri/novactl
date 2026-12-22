@@ -31,6 +31,10 @@ func (c *Client) ReadScreenState(t Target) (ScreenState, error) {
 	return ScreenState{Black: k[0] != 0, Frozen: l[0] != 0, Test: m}, nil
 }
 
+// ClearTestMode ends a test pattern without touching blackout or freeze,
+// which SetTestMode(TestNormal) would end too.
+func (c *Client) ClearTestMode(t Target) error { return c.writeSelfTest(t, TestNormal) }
+
 // ReadCardParams reads and decodes one card's parameter table.
 func (c *Client) ReadCardParams(t Target) (CardParams, error) {
 	b, err := c.Read(t, regCardParams, cardParamsLen)

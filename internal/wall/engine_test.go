@@ -380,6 +380,32 @@ func TestLongFade(t *testing.T) {
 	}
 }
 
+func TestFadeReportsLevels(t *testing.T) {
+	r := &rig{w: nova.NewFakeWall()}
+	e := New(r, fast, nil)
+	var mu sync.Mutex
+	var got []float64
+	e.OnLevel = func(p float64) { mu.Lock(); got = append(got, p); mu.Unlock() }
+	ctx, cancel := context.WithCancel(context.Background())
+	go e.Run(ctx)
+	defer func() { cancel(); <-e.done }()
+	wait(t, e, "connected", connected)
+	if err := e.SetBrightness(20, testFade); err != nil {
+		t.Fatal(err)
+	}
+	wait(t, e, "fade done", func(s State) bool { return !s.Fading })
+	mu.Lock()
+	defer mu.Unlock()
+	if len(got) < 3 || math.Round(got[0]) != 64 {
+		t.Fatalf("%v", got)
+	}
+	for i := 1; i < len(got); i++ {
+		if got[i] >= got[i-1] || got[i] < 20 {
+			t.Errorf("not falling to 20: %v", got)
+		}
+	}
+}
+
 func TestFadeSpeedIsConstant(t *testing.T) {
 	now := time.Now()
 	for _, c := range []struct {

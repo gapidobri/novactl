@@ -1,9 +1,11 @@
 <script lang="ts">
   import type { wall } from '../../wailsjs/go/models'
-  import { ui, save, rescan, pick } from './wall.svelte'
+  import { ui, save, rescan, pick, enterConfig, leaveConfig } from './wall.svelte'
+  import LeaveDialog from './LeaveDialog.svelte'
 
   let { s }: { s: wall.State } = $props()
   let open = $state(false)
+  let leaving = $state(false)
 
   const label = (d: wall.Device) => [d.name, d.model || 'Controller', d.via].filter(Boolean).join(' · ')
   const title = $derived(
@@ -11,6 +13,13 @@
       : s.device ? label(s.device)
       : 'No controller')
 
+  function configure() {
+    if (!s.config) enterConfig()
+    else if (s.changes.length) {
+      ui.error = ''
+      leaving = true
+    } else leaveConfig('keep')
+  }
   function toggle() {
     open = !open
     if (open) rescan()
@@ -49,7 +58,9 @@
         title={s.screen !== 'normal' ? 'Return the screen to Normal first' : 'Save to flash'} onclick={save}>Not saved to flash</button>
     {:else if s.saved}<span class="dim">Saved</span>{/if}
   </div>
+  <button class={['configure', { active: s.config }]} disabled={!s.config && s.phase !== 'connected' || s.saving} onclick={configure}>{s.config ? 'Done configuring' : 'Configure'}</button>
 </header>
+{#if leaving}<LeaveDialog {s} onclose={() => (leaving = false)} />{/if}
 
 <style>
   header { flex: none; display: flex; align-items: center; height: 34px; padding: 0 8px; background: var(--bar); border-bottom: 1px solid var(--line); }
@@ -66,7 +77,9 @@
   .menu button:hover, .menu button:focus-visible { background: #4A4A4F; color: #fff; outline: none; }
   .menu .current { font-weight: 600; color: var(--bright); }
   .menu div { padding: 4px 12px; }
-  .flash { margin-left: auto; padding-right: 4px; }
+  .flash { margin-left: auto; padding-right: 10px; }
+  .configure { height: 24px; padding: 0 14px; }
+  .configure.active:not(:disabled) { background: var(--bright); color: #161618; font-weight: 600; }
   .flash button { height: 24px; padding: 0 12px; }
   .flash button:disabled { opacity: .5; color: var(--warn); }
 </style>

@@ -8,11 +8,13 @@ export const ui = $state({
   overlay: 'status' as Overlay,
   selected: '', // card id
   cards: true,
+  error: '', // of the last command, if it failed
 })
 
 class Live {
   state = $state.raw<wall.State | null>(null)
   history = $state.raw<wall.History | null>(null)
+  level = $state<number | null>(null) // brightness on its way, during a fade
 }
 export const wallState = new Live()
 
@@ -40,18 +42,37 @@ export async function refresh() {
 }
 
 export function start() {
-  const off = EventsOn('changed', refresh)
+  const offs = [EventsOn('changed', refresh), EventsOn('level', (p: number) => (wallState.level = p))]
   refresh()
-  return off
+  return () => offs.forEach((off) => off())
 }
 
-// Failed commands are already in the log.
-const quiet = (p: Promise<unknown>) => { p.catch(() => {}).finally(refresh) }
+// quiet waits for a command and the state after it, and reports whether it
+// worked. The reason is in ui.error and in the log.
+async function quiet(p: Promise<unknown>) {
+  let ok = true
+  try {
+    await p
+    ui.error = ''
+  } catch (e) {
+    ok = false
+    const text = String(e)
+    ui.error = text.charAt(0).toUpperCase() + text.slice(1)
+  }
+  await refresh()
+  return ok
+}
 export const setBrightness = (percent: number, msPerPercent: number) => quiet(App.SetBrightness(percent, msPerPercent))
 export const setScreen = (mode: string) => quiet(App.SetScreen(mode))
 export const save = () => quiet(App.Save())
 export const rescan = () => quiet(App.Rescan())
 export const pick = (id: string) => quiet(App.Pick(id))
+
+export const enterConfig = () => quiet(App.EnterConfig())
+export const leaveConfig = (how: string) => quiet(App.LeaveConfig(how))
+export const setKelvin = (k: number) => quiet(App.SetKelvin(k))
+export const setColor = (r: number, g: number, b: number) => quiet(App.SetColor(r, g, b))
+export const setPattern = (name: string) => quiet(App.SetPattern(name))
 
 export const cardId = (c: wall.Card) => `${c.port}.${String(c.card).padStart(2, '0')}`
 export const temp = (c: wall.Card) => (c.temperature == null ? '' : c.temperature.toFixed(1) + '°')

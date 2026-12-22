@@ -2,6 +2,7 @@
   import type { wall } from '../../wailsjs/go/models'
   import { ui, wallState, refresh, cardId, temp, volt, healthClass, setScreen } from './wall.svelte'
   import { tempColor, voltColor, tempLegend, voltLegend, median } from './scale'
+  import { patterns } from './patterns'
   import HoldButton from './HoldButton.svelte'
 
   let { s }: { s: wall.State } = $props()
@@ -16,7 +17,10 @@
     const biggest = Math.max(...s.cards.map((c) => Math.max(c.w, c.h)))
     return Math.max(0.05, Math.min((vw - 2 * MARGIN) / s.width, (vh - 2 * MARGIN) / s.height, 160 / biggest))
   })
-  const history = $derived(ui.overlay === 'temp' || ui.overlay === 'volt' ? wallState.history : null)
+  // In Configuration the overlay follows the tab; Processor shows the pattern.
+  const overlay = $derived(s.config ? 'id' : ui.overlay)
+  const pattern = $derived(s.config && s.screen !== 'black' ? patterns.find((p) => p.id === s.pattern && p.id !== 'off') : undefined)
+  const history = $derived(overlay === 'temp' || overlay === 'volt' ? wallState.history : null)
   const usable = $derived(s.phase === 'connected' || s.phase === 'reading')
   const selected = $derived(s.cards.find((c) => cardId(c) === ui.selected))
   const selectedInfo = $derived(selected ? ['', `port ${selected.port}`,
@@ -33,12 +37,13 @@
       : s.phase === 'reading' ? 'Reading the wall…' : 'No receiving cards reply')
 
   const medianVolt = $derived(median(s.cards.flatMap((c) => (c.voltage == null ? [] : [c.voltage]))))
-  const legend = $derived(ui.overlay === 'temp' ? tempLegend : ui.overlay === 'volt' && medianVolt !== null ? voltLegend(medianVolt) : null)
+  const legend = $derived(overlay === 'temp' ? tempLegend : overlay === 'volt' && medianVolt !== null ? voltLegend(medianVolt) : null)
 
   function color(c: wall.Card) {
     if (s.screen === 'black' || c.health === 'missing') return undefined
-    if (ui.overlay === 'temp' && c.temperature != null) return tempColor(c.temperature)
-    if (ui.overlay === 'volt' && c.voltage != null && medianVolt !== null) return voltColor(c.voltage, medianVolt)
+    if (pattern) return pattern.fill
+    if (overlay === 'temp' && c.temperature != null) return tempColor(c.temperature)
+    if (overlay === 'volt' && c.voltage != null && medianVolt !== null) return voltColor(c.voltage, medianVolt)
   }
 
   function tile(c: wall.Card) {
@@ -46,9 +51,9 @@
     if (s.screen === 'black' && c.health !== 'missing') return { main: id, sub: '', cls: '' }
     if (c.health === 'missing') return { main: id, sub: 'no reply', cls: 'err' }
     const cls = healthClass(c.health)
-    if (ui.overlay === 'temp') return { main: temp(c) || '–', sub: id, cls: '' }
-    if (ui.overlay === 'volt') return { main: volt(c) || '–', sub: id, cls: '' }
-    if (ui.overlay === 'id' || !cls) return { main: id, sub: '', cls: '' }
+    if (overlay === 'temp') return { main: temp(c) || '–', sub: id, cls: '' }
+    if (overlay === 'volt') return { main: volt(c) || '–', sub: id, cls: '' }
+    if (overlay === 'id' || !cls) return { main: id, sub: '', cls: '' }
     return { main: id, sub: c.health === 'low' ? 'low ' + volt(c) : c.health + ' ' + temp(c), cls }
   }
 
@@ -64,16 +69,20 @@
 
 <main>
   <div class="bar">
+    {#if s.config}
+      <span class="dim">Overlay</span><span>{pattern ? 'Test pattern' : 'None'}</span>
+    {:else}
     <label class="dim">Overlay
       <select bind:value={ui.overlay} onchange={refresh}>
         <option value="status">Status</option><option value="temp">Temperature</option><option value="volt">Voltage</option><option value="id">Card ID</option>
       </select></label>
+    {/if}
     <div class="space"></div>
     {#if legend}
       <span class="legend dim">{legend.lo}<span class="ramp" style:background={legend.bar}></span>{legend.hi}</span>
     {/if}
     {#if history && history.hi > history.lo}
-      <span class="dim">Graphs: last 10 min, {ui.overlay === 'temp' ? `${history.lo.toFixed(0)}–${history.hi.toFixed(0)} °C` : `${history.lo.toFixed(1)}–${history.hi.toFixed(1)} V`}</span>
+      <span class="dim">Graphs: last 10 min, {overlay === 'temp' ? `${history.lo.toFixed(0)}–${history.hi.toFixed(0)} °C` : `${history.lo.toFixed(1)}–${history.hi.toFixed(1)} V`}</span>
     {/if}
     {#if s.cards.length}<span class="dim">{s.layoutKnown ? `${s.width} × ${s.height}` : 'Cabling order'}</span>{/if}
     <select bind:value={zoom} aria-label="Zoom"><option value="fit">Fit</option><option value="100">100%</option></select>
@@ -86,7 +95,7 @@
           {const t = $derived(tile(c))}
           {const size = $derived(Math.min(c.w, c.h) * scale)}
           {const pts = $derived(c.health !== 'missing' && s.screen !== 'black' ? spark(i) : '')}
-          <button class={[`tile ${c.health}`, { black: s.screen === 'black' && c.health !== 'missing', plain: ui.overlay !== 'status', values: ui.overlay === 'temp' || ui.overlay === 'volt', sel: ui.selected === cardId(c) }]}
+          <button class={[`tile ${c.health}`, { patterned: !!pattern && c.health !== 'missing', black: s.screen === 'black' && c.health !== 'missing', plain: overlay !== 'status', values: overlay === 'temp' || overlay === 'volt', sel: ui.selected === cardId(c) }]}
             aria-label="Cabinet {cardId(c)}"
             style:background={color(c)} style:left="{c.x * scale}px" style:top="{c.y * scale}px" style:width="{c.w * scale - 1}px" style:height="{c.h * scale - 1}px"
             onclick={() => (ui.selected = cardId(c))}>
@@ -95,7 +104,7 @@
                 <polygon points="{sparkStart(pts)},100 {pts} 100,100" /><polyline points={pts} />
               </svg>
             {/if}
-            {#if size >= 34}<span class="main {ui.overlay !== 'status' ? t.cls : ''}">{t.main}</span>{/if}
+            {#if size >= 34}<span class="main {overlay !== 'status' ? t.cls : ''}">{t.main}</span>{/if}
             {#if size >= 54}<span class="sub {t.cls}">{t.sub}</span>{/if}
           </button>
         {/each}
@@ -136,6 +145,7 @@
   .tile.black { background: #000 !important; }
   .tile.sel { box-shadow: inset 0 0 0 2px var(--bright); }
   .tile span { position: relative; white-space: nowrap; }
+  .patterned span { background: #161618; padding: 0 3px; }
   .main { font-weight: 600; color: var(--bright); }
   .main.warn { color: var(--warn); }
   .main.err { color: var(--err); }

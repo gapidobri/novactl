@@ -7,6 +7,7 @@
   import Viewer from './lib/Viewer.svelte'
   import Monitoring from './lib/Monitoring.svelte'
   import Log from './lib/Log.svelte'
+  import Config from './lib/Config.svelte'
   import Brightness from './lib/Brightness.svelte'
 
   onMount(start)
@@ -21,8 +22,12 @@
       <Viewer {s} />
     </div>
     <section>
-      <Monitoring {s} />
-      <Log {s} />
+      {#if s.config}
+        <Config {s} />
+      {:else}
+        <Monitoring {s} />
+        <Log {s} />
+      {/if}
       <Brightness {s} />
     </section>
   </div>

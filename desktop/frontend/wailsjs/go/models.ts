@@ -28,6 +28,22 @@ export namespace wall {
 	        this.voltage = source["voltage"];
 	    }
 	}
+	export class Change {
+	    what: string;
+	    from: string;
+	    to: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new Change(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.what = source["what"];
+	        this.from = source["from"];
+	        this.to = source["to"];
+	    }
+	}
 	export class Device {
 	    id: string;
 	    via: string;
@@ -95,10 +111,17 @@ export namespace wall {
 	    brightness: number;
 	    fading: boolean;
 	    colorTemp: string;
+	    kelvin: number;
+	    red: number;
+	    green: number;
+	    blue: number;
+	    pattern: string;
 	    gamma: number;
 	    unsaved: boolean;
 	    saved: boolean;
 	    saving: boolean;
+	    config: boolean;
+	    changes: Change[];
 	    log: LogEntry[];
 	
 	    static createFrom(source: any = {}) {
@@ -121,10 +144,17 @@ export namespace wall {
 	        this.brightness = source["brightness"];
 	        this.fading = source["fading"];
 	        this.colorTemp = source["colorTemp"];
+	        this.kelvin = source["kelvin"];
+	        this.red = source["red"];
+	        this.green = source["green"];
+	        this.blue = source["blue"];
+	        this.pattern = source["pattern"];
 	        this.gamma = source["gamma"];
 	        this.unsaved = source["unsaved"];
 	        this.saved = source["saved"];
 	        this.saving = source["saving"];
+	        this.config = source["config"];
+	        this.changes = this.convertValues(source["changes"], Change);
 	        this.log = this.convertValues(source["log"], LogEntry);
 	    }
 	

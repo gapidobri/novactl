@@ -87,6 +87,13 @@ type LogEntry struct {
 	Level string `json:"level"` // "", "warn" or "error"
 }
 
+// Change is one setting changed in Configuration mode.
+type Change struct {
+	What string `json:"what"`
+	From string `json:"from"`
+	To   string `json:"to"`
+}
+
 // State is everything the UI shows.
 type State struct {
 	Phase    Phase    `json:"phase"`
@@ -105,10 +112,18 @@ type State struct {
 	Brightness int     `json:"brightness"` // percent; -1 = not read yet; the target during a fade
 	Fading     bool    `json:"fading"`
 	ColorTemp  string  `json:"colorTemp"`
-	Gamma      float64 `json:"gamma"` // 0 = not read yet
+	Kelvin     int     `json:"kelvin"` // 0 = custom, or not read yet
+	Red        int     `json:"red"`    // 0-255; -1 = not read yet
+	Green      int     `json:"green"`
+	Blue       int     `json:"blue"`
+	Pattern    string  `json:"pattern"` // test pattern, a nova.TestModeNames key; "off" = none
+	Gamma      float64 `json:"gamma"`   // 0 = not read yet
 	Unsaved    bool    `json:"unsaved"`
 	Saved      bool    `json:"saved"` // saved in this session, nothing changed since
 	Saving     bool    `json:"saving"`
+
+	Config  bool     `json:"config"`  // Configuration mode
+	Changes []Change `json:"changes"` // since entering it, or since the last save
 
 	Log []LogEntry `json:"log"` // newest first
 }

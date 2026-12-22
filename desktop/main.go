@@ -41,6 +41,7 @@ func main() {
 		Mac:              &mac.Options{Appearance: mac.NSAppearanceNameDarkAqua},
 		OnStartup: func(uiCtx context.Context) {
 			app.engine = wall.New(f, wall.DefaultTiming, func() { runtime.EventsEmit(uiCtx, "changed") })
+			app.engine.OnLevel = func(p float64) { runtime.EventsEmit(uiCtx, "level", p) }
 			go func() { defer close(done); app.engine.Run(ctx) }()
 		},
 		// Quitting never changes the wall: a blackout stays black.

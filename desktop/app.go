@@ -1,8 +1,10 @@
 package main
 
 import (
+	"fmt"
 	"time"
 
+	"novactl/internal/nova"
 	"novactl/internal/wall"
 )
 
@@ -31,3 +33,20 @@ func (a *App) SetBrightness(percent, msPerPercent int) error {
 
 func (a *App) SetScreen(mode string) error { return a.engine.SetScreen(mode) }
 func (a *App) Save() error                 { return a.engine.Save() }
+
+// Configuration mode.
+
+func (a *App) EnterConfig() error           { return a.engine.EnterConfig() }
+func (a *App) LeaveConfig(how string) error { return a.engine.LeaveConfig(how) }
+func (a *App) SetKelvin(k int) error        { return a.engine.SetKelvin(k) }
+func (a *App) SetPattern(name string) error { return a.engine.SetPattern(name) }
+
+// SetColor takes 0-255 for each channel.
+func (a *App) SetColor(r, g, b int) error {
+	for _, v := range []int{r, g, b} {
+		if v < 0 || v > 255 {
+			return fmt.Errorf("colour %d / %d / %d is out of range", r, g, b)
+		}
+	}
+	return a.engine.SetColor(nova.RGB{R: byte(r), G: byte(g), B: byte(b)})
+}
