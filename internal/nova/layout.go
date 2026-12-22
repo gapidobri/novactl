@@ -337,17 +337,58 @@ func (c *Client) readU16(t Target, addr uint32) (int, error) {
 	return int(binary.LittleEndian.Uint16(b)), nil
 }
 
+// ReadScreenOffset reads where the screen starts on the video input.
+func (c *Client) ReadScreenOffset(sender byte) (x, y int, err error) {
+	if x, err = c.readU16(Sender(sender), regDviOffsetX); err != nil {
+		return 0, 0, fmt.Errorf("screen offset: %w", err)
+	}
+	if y, err = c.readU16(Sender(sender), regDviOffsetY); err != nil {
+		return 0, 0, fmt.Errorf("screen offset: %w", err)
+	}
+	return x, y, nil
+}
+
+// ReadPortRegion reads output port's (1-based) region and the positions of
+// its first n cards.
+func (c *Client) ReadPortRegion(sender byte, port, n int) (PortRegion, error) {
+	pr := PortRegion{Port: port}
+	if port < 1 || port > layoutMaxPorts {
+		return pr, fmt.Errorf("port %d: the layout is only known for ports 1-%d", port, layoutMaxPorts)
+	}
+	s := Sender(sender)
+	base := regPortEnable + uint32(portRegStride*(port-1))
+	var err error
+	for _, v := range []struct {
+		dst  *int
+		addr uint32
+	}{{&pr.W, base + 1}, {&pr.H, base + 3}, {&pr.X, base + 5}, {&pr.Y, base + 7}} {
+		if *v.dst, err = c.readU16(s, v.addr); err != nil {
+			return pr, fmt.Errorf("port %d region: %w", port, err)
+		}
+	}
+	if pr.Cards, err = c.PortLayout(sender, byte(port-1), n); err != nil {
+		return pr, fmt.Errorf("port %d card positions: %w", port, err)
+	}
+	return pr, nil
+}
+
+// ConfiguredCards reads how many cards the controller's layout has on output
+// port (1-based). The value can be left over from an earlier wall: NovaLCT
+// only writes the ports it uses.
+func (c *Client) ConfiguredCards(sender byte, port int) (int, error) {
+	if port < 1 || port > layoutMaxPorts {
+		return 0, fmt.Errorf("port %d: the layout is only known for ports 1-%d", port, layoutMaxPorts)
+	}
+	return c.readU16(Sender(sender), regPortCardCount+uint32(2*(port-1)))
+}
+
 // ReadScreenLayout reads the current layout of the ports in counts (1-based
 // port → number of cards found), with cabinets of cabW x cabH.
 func (c *Client) ReadScreenLayout(sender byte, counts map[int]int, cabW, cabH int) (*ScreenLayout, error) {
-	s := Sender(sender)
 	l := &ScreenLayout{CabW: cabW, CabH: cabH}
 	var err error
-	if l.OffsetX, err = c.readU16(s, regDviOffsetX); err != nil {
-		return nil, fmt.Errorf("screen offset: %w", err)
-	}
-	if l.OffsetY, err = c.readU16(s, regDviOffsetY); err != nil {
-		return nil, fmt.Errorf("screen offset: %w", err)
+	if l.OffsetX, l.OffsetY, err = c.ReadScreenOffset(sender); err != nil {
+		return nil, err
 	}
 	type key struct{ x, y int }
 	cells := map[key]Slot{}
@@ -361,18 +402,9 @@ func (c *Client) ReadScreenLayout(sender byte, counts map[int]int, cabW, cabH in
 		if p > layoutMaxPorts {
 			continue
 		}
-		base := regPortEnable + uint32(portRegStride*(p-1))
-		pr := PortRegion{Port: p}
-		for _, v := range []struct {
-			dst  *int
-			addr uint32
-		}{{&pr.W, base + 1}, {&pr.H, base + 3}, {&pr.X, base + 5}, {&pr.Y, base + 7}} {
-			if *v.dst, err = c.readU16(s, v.addr); err != nil {
-				return nil, fmt.Errorf("port %d region: %w", p, err)
-			}
-		}
-		if pr.Cards, err = c.PortLayout(sender, byte(p-1), counts[p]); err != nil {
-			return nil, fmt.Errorf("port %d card positions: %w", p, err)
+		pr, err := c.ReadPortRegion(sender, p, counts[p])
+		if err != nil {
+			return nil, err
 		}
 		for i, cp := range pr.Cards {
 			x, y := pr.X+cp.X, pr.Y+cp.Y

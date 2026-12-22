@@ -40,8 +40,10 @@ func (m Mode) String() string { return [...]string{"udisk", "com"}[m] }
 type Options struct {
 	VID, PID gousb.ID // zero = NovaLCT defaults
 	Index    int      // which matching device, 0-based
-	Mode     Mode
-	Timeout  time.Duration // per transfer; zero = 1s like NovaLCT
+	// Bus and Address, if Bus is non-zero, pick one device as listed by ListAll.
+	Bus, Address int
+	Mode         Mode
+	Timeout      time.Duration // per transfer; zero = 1s like NovaLCT
 }
 
 func (o *Options) defaults() {
@@ -108,7 +110,9 @@ func ListAll(vid, pid gousb.ID) ([]DeviceInfo, error) {
 func Open(o Options) (*Device, error) {
 	o.defaults()
 	ctx := gousb.NewContext()
-	devs, err := ctx.OpenDevices(func(d *gousb.DeviceDesc) bool { return d.Vendor == o.VID && d.Product == o.PID })
+	devs, err := ctx.OpenDevices(func(d *gousb.DeviceDesc) bool {
+		return d.Vendor == o.VID && d.Product == o.PID && (o.Bus == 0 || d.Bus == o.Bus && d.Address == o.Address)
+	})
 	if len(devs) == 0 {
 		ctx.Close()
 		if err != nil {
