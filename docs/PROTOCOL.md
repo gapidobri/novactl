@@ -307,6 +307,21 @@ Open: the file has no write that undoes `RcfgxKillMode`. Presumably the
 recompute writes at the end bring the picture back; to be confirmed on the
 first live apply.
 
+**Retrieving an `.rcfgx` from a card** (`novactl rcfg -o FILE.rcfgx`): reads
+the blocks above in file order and adds the same control writes and delays.
+The addresses that "read back filler" don't return stored data: the card
+answers ack 0 with its read buffer, whose first page is the last page read
+from the big `0x03`/`0x04` tables (`0x03005700` in NovaLCT's session in
+`ledproc_capture.pcapng`, `0x0401FF00` after a novactl verify). This covers
+`0x11000000`, `0x13000000`, `0x1B000000`-`3FF`, `0x26000000`, `0x28000000` and
+`0x50000000`. NovaLCT stores that echo: in `legend_mini.rcfgx` all of these
+except `0x28` equal `0x03005700`. novactl detects them by reading each block
+after two different table pages, and leaves them out. So a retrieved file
+doesn't set them; whether a card that never had them needs them is unknown.
+The file has no XML (NovaLCT then rejects it). The block list is only known
+for card model 0x4509 with MBI5252; others are refused.
+Tested against the simulated card only, not yet on hardware.
+
 ### Screen connection (card positions)
 
 The controller holds, per output port, a table at `0x03000000 + 4096 * port`

@@ -156,6 +156,15 @@ func ParseRcfgx(data []byte) (*Rcfgx, error) {
 	if xmlData != nil {
 		_ = xml.Unmarshal(bytes.TrimPrefix(xmlData, []byte("\xEF\xBB\xBF")), &r.Info)
 	}
+	if xmlData == nil { // written by RetrieveRcfgx
+		for _, b := range blocks {
+			if b.Addr == regCardParams {
+				if p, err := ParseCardParams(b.Data); err == nil {
+					r.Info = infoFromParams(p)
+				}
+			}
+		}
+	}
 	r.Info.Name = strings.TrimSuffix(binName, ".bin")
 	return r, nil
 }

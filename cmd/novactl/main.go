@@ -8,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -46,7 +47,9 @@ Commands:
   layout save [-n] [-yes]  save the controller's settings to its flash
   rcfg [-card N] [-o FILE] read a receiving card's configuration (module, chip,
                            scan, cabinet size...) from card N (0-based) on -port
-                           (default port 1); -o saves the raw tables as JSON
+                           (default port 1); -o saves the raw tables as JSON,
+                           or, if FILE ends in .rcfgx, the whole configuration
+                           in a form rcfg apply can send to other cards
   rcfg FILE                show a configuration saved with rcfg -o
   rcfg verify [-card N] FILE.rcfgx
                            read-only: compare a card with a NovaLCT .rcfgx
@@ -304,7 +307,7 @@ func run(o opts, cmd string, args []string) error {
 	var rcfgOut string
 	if cmd == "rcfg" {
 		sub.IntVar(&rcfgCard, "card", 0, "receiving card index on the port (0-based)")
-		sub.StringVar(&rcfgOut, "o", "", "save the configuration to this file")
+		sub.StringVar(&rcfgOut, "o", "", "save the configuration to this file (.rcfgx: complete, for rcfg apply; otherwise JSON)")
 	}
 	_ = sub.Parse(args)
 	args = sub.Args()
@@ -452,6 +455,9 @@ func run(o opts, cmd string, args []string) error {
 		}
 		t := firstCard(o, s)
 		t.Card = uint16(rcfgCard)
+		if isRcfgx(rcfgOut) {
+			return retrieveCmd(c, t, rcfgOut)
+		}
 		cc, err := c.ReadCardConfig(t)
 		if err != nil {
 			return fmt.Errorf("port %d card %d: %w", int(t.Port)+1, t.Card, err)
@@ -750,6 +756,14 @@ func showCardConfig(path string) error {
 	if err != nil {
 		return err
 	}
+	if isRcfgx(path) {
+		r, err := nova.ParseRcfgx(data)
+		if err != nil {
+			return fmt.Errorf("%s: %w", path, err)
+		}
+		printRcfgx(r)
+		return nil
+	}
 	var cc nova.CardConfig
 	if err := json.Unmarshal(data, &cc); err != nil {
 		return fmt.Errorf("%s: %w", path, err)
@@ -772,6 +786,51 @@ func discoverCmd(args []string) error {
 	for _, a := range found {
 		fmt.Println(a)
 	}
+	return nil
+}
+
+func isRcfgx(path string) bool { return strings.EqualFold(filepath.Ext(path), ".rcfgx") }
+
+// retrieveCmd saves card t's configuration as a new .rcfgx. It never
+// overwrites: an existing one may be NovaLCT's original, which holds more.
+func retrieveCmd(c *nova.Client, t nova.Target, path string) error {
+	if _, err := os.Stat(path); err == nil {
+		return fmt.Errorf("%s already exists, choose another name", path)
+	}
+	where := fmt.Sprintf("port %d card %d", int(t.Port)+1, t.Card)
+	fmt.Printf("Reading %s (read-only)...\n", where)
+	r, omitted, err := c.RetrieveRcfgx(t)
+	if err != nil {
+		return fmt.Errorf("%s: %w", where, err)
+	}
+	r.Info.Name = strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
+	data, err := r.Encode(r.Info.Name)
+	if err != nil {
+		return err
+	}
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if err != nil {
+		return err
+	}
+	if _, err := f.Write(data); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	printRcfgx(r)
+	if len(omitted) > 0 {
+		fmt.Print("Left out, because the card doesn't return them:")
+		for _, a := range omitted {
+			fmt.Printf(" 0x%08X", a)
+		}
+		fmt.Println()
+	}
+	if b, ok := r.Brightness(); ok {
+		fmt.Printf("The file carries the card's current brightness (%d).\n", b)
+	}
+	fmt.Printf("saved to %s (for novactl; NovaLCT can't open it)\n", path)
 	return nil
 }
 
