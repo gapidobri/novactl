@@ -6,5 +6,6 @@
   "frontend:build": "npm run build",
   "frontend:dev:watcher": "npm run dev",
   "frontend:dev:serverUrl": "auto",
-  "info": { "productName": "NovaCTL", "productVersion": "0.1.0" }
+  "info": { "productName": "NovaCTL", "productVersion": "0.1.0",
+    "copyright": "Copyright © 2026 Gašper Dobrovoljc", "comments": "Control for NovaStar LED walls" }
 }
