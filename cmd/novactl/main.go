@@ -1,5 +1,5 @@
 // Command novactl controls NovaStar LED controllers (VX4S-N, VX1000) over USB
-// from macOS, reimplementing a subset of NovaLCT.
+// or the network from macOS, reimplementing a subset of NovaLCT.
 package main
 
 import (
@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"novactl/internal/capture"
+	"novactl/internal/netx"
 	"novactl/internal/nova"
 	"novactl/internal/proto"
 	"novactl/internal/usbx"
@@ -27,6 +28,9 @@ Usage: novactl [global flags] <command> [args]
 
 Commands:
   list                     detect controllers on USB and show model/serial/name
+                           (with -host: the controller at that address)
+  discover                 search the local network for controllers; use an
+                           address it prints as -host ADDRESS with any command
   cards [-probe]           count receiving cards on each output port
   versions                 controller and receiving card firmware versions
   status                   receiving card temperature / humidity / voltage
@@ -72,7 +76,7 @@ Global flags:
 
 type opts struct {
 	device, sender, port, retries int
-	mode, table, capture          string
+	mode, table, capture, host    string
 	vid, pid                      hexID
 	timeout                       time.Duration
 	fake, trace, probe            bool
@@ -100,17 +104,18 @@ func main() {
 	var o opts
 	fs := flag.NewFlagSet("novactl", flag.ExitOnError)
 	fs.Usage = func() { fmt.Fprint(os.Stderr, usage); fs.PrintDefaults() }
+	fs.StringVar(&o.host, "host", "", "connect over the network to this controller, IP or IP:PORT (default port 5200), instead of USB")
 	fs.IntVar(&o.device, "device", 0, "which USB controller to use if several are attached")
-	fs.IntVar(&o.sender, "sender", 0, "controller index in the cascade (0 = the USB one)")
+	fs.IntVar(&o.sender, "sender", 0, "controller index in the cascade (0 = the directly connected one)")
 	fs.IntVar(&o.port, "port", 0, "limit writes to this output port (1-based); 0 = all cards")
 	fs.StringVar(&o.mode, "mode", "udisk", "USB framing: udisk (NovaLCT default) or com")
 	fs.StringVar(&o.table, "table", defaultTable(), "path to NovaLCT CommonData/ColorTRGBMapping.bin")
 	fs.BoolVar(&o.fake, "fake", false, "use a simulated VX4S-N instead of USB")
 	fs.BoolVar(&o.trace, "trace", false, "print every request and reply frame")
-	fs.StringVar(&o.capture, "capture", "", "record this session's USB traffic to a pcapng file")
+	fs.StringVar(&o.capture, "capture", "", "record this session's traffic to a pcapng file")
 	fs.Var(&o.vid, "vid", "USB vendor ID in hex (default 0483)")
 	fs.Var(&o.pid, "pid", "USB product ID in hex (default 5720)")
-	fs.DurationVar(&o.timeout, "timeout", time.Second, "per-transfer USB timeout")
+	fs.DurationVar(&o.timeout, "timeout", time.Second, "USB transfer or network reply timeout")
 	fs.IntVar(&o.retries, "retries", 1, "extra attempts for reads that time out")
 	_ = fs.Parse(os.Args[1:])
 	if fs.NArg() == 0 {
@@ -151,7 +156,7 @@ func (tr tracer) Exchange(req []byte, n int) ([]byte, error) {
 }
 
 // frameRecorder records frame-level exchanges into a capture (used with
-// --fake, where there is no USB layer).
+// --fake and --host, where there is no USB layer).
 type frameRecorder struct {
 	t nova.Transport
 	w *capture.Writer
@@ -167,6 +172,9 @@ func (fr frameRecorder) Exchange(req []byte, n int) ([]byte, error) {
 }
 
 func connect(o opts) (*nova.Client, func(), error) {
+	if o.fake && o.host != "" {
+		return nil, nil, errors.New("use either -fake or -host, not both")
+	}
 	var t nova.Transport
 	var cw *capture.Writer
 	closers := []func(){}
@@ -188,6 +196,17 @@ func connect(o opts) (*nova.Client, func(), error) {
 	}
 	if o.fake {
 		t = nova.NewFakeVX4SN()
+		if cw != nil {
+			t = frameRecorder{t, cw}
+		}
+	} else if o.host != "" {
+		nc, err := netx.Dial(o.host, o.timeout)
+		if err != nil {
+			closer()
+			return nil, nil, err
+		}
+		closers = append(closers, func() { nc.Close() })
+		t = nc
 		if cw != nil {
 			t = frameRecorder{t, cw}
 		}
@@ -262,7 +281,12 @@ func run(o opts, cmd string, args []string) error {
 	switch cmd {
 	case "decode":
 		return decodeCmd(args)
+	case "discover":
+		return discoverCmd(args)
 	case "usbprobe":
+		if o.host != "" {
+			return errors.New("usbprobe is for USB; to test a network connection use novactl -host ADDRESS list")
+		}
 		return usbProbe(o)
 	case "layout":
 		return layoutCmd(o, args)
@@ -731,6 +755,23 @@ func showCardConfig(path string) error {
 		return fmt.Errorf("%s: %w", path, err)
 	}
 	printCardConfig(&cc)
+	return nil
+}
+
+func discoverCmd(args []string) error {
+	if len(args) != 0 {
+		return errors.New("usage: novactl discover")
+	}
+	found, err := netx.Discover(netx.DiscoverTime)
+	if err != nil {
+		return err
+	}
+	if len(found) == 0 {
+		return errors.New("no controller answered. It must be on the same subnet as this computer, and macOS must allow your terminal under Privacy & Security > Local Network. If you know its IP address, try novactl -host IP list")
+	}
+	for _, a := range found {
+		fmt.Println(a)
+	}
 	return nil
 }
 

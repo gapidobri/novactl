@@ -9,7 +9,24 @@ Items marked ⚠ are the most likely to differ on real hardware.
 
 NovaLCT.exe never touches hardware. A separate process, `MarsServerProvider.exe`,
 owns the USB, serial and Ethernet links. NovaLCT sends it text-serialised
-requests over local TCP. novactl talks to USB directly, replacing both.
+requests over local TCP. novactl talks to the controller directly over USB or
+the network, replacing both.
+
+## Network transport (`WanLanController`, `WanLanDeviceFinder`)
+
+- **Control:** TCP port **5200**, carrying the same frames as USB with no
+  wrapper, login or keepalive message. NovaLCT allows 1 s to connect.
+- **Discovery:** NovaLCT broadcasts the ASCII text `rqProMI:` to UDP **3800**,
+  from local port 3800 on each interface, and collects replies for 2 s. A
+  reply starting `rpProMI:` means a controller at the sender's IP, port 5200.
+  If it contains `H_SUB_CARD@^^@`, each 4-digit number is the TCP port of one
+  sub-card at that IP.
+- novactl: `discover`, and `-host IP[:PORT]` with any command. It broadcasts to
+  each subnet's own address, because macOS sends 255.255.255.255 out of one
+  interface only. Replies are matched to requests by serial, op and address. A
+  dropped connection is reopened for the next request; writes aren't resent.
+- There is no authentication: anyone on the network can control the wall.
+- Tested against a simulated controller only, not yet on hardware.
 
 ## USB transport (`Nova.IO.Communication.UsbController`)
 
