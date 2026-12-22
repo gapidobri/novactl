@@ -81,9 +81,23 @@ func NewFakeWall() *FakeWall {
 	s.Regs[regPortEnable] = append(regions, make([]byte, 2*portRegStride)...) // ports 3 and 4 unused
 	s.Regs[regDviWidth], s.Regs[regRealDviWidth], s.Regs[regDviHeight] = le16(cols*cab), le16(cols*cab), le16(4*cab)
 	s.Regs[regVideoEnclose] = append(le16(cols*cab), le16(4*cab)...)
-	s.Regs[regPortCardCount] = append(append(le16(perPort), le16(perPort)...), 0, 0, 0, 0)
+	counts := make([]byte, 4*portCountStride)
+	copy(counts, le16(perPort))
+	copy(counts[portCountStride:], le16(perPort))
+	s.Regs[regPortCardCount] = counts
 	delete(s.Regs, regCardCountRead) // the VX4S-N doesn't support it
 	return &FakeWall{FakeController: fc, start: time.Now(), Dead: map[[2]int]bool{{1, 6}: true}}
+}
+
+// AsVX1000 makes the controller a VX1000, which has 10 ports.
+func (w *FakeWall) AsVX1000() *FakeWall {
+	regs := w.Senders[0].Regs
+	regs[regModelID] = []byte{0x0C, 0x62}
+	for port := 5; port <= 10; port++ {
+		regs[portReg(port)] = make([]byte, portRegStride)
+		regs[portCountReg(port)] = make([]byte, 2)
+	}
+	return w
 }
 
 func (w *FakeWall) Exchange(req []byte, n int) ([]byte, error) {

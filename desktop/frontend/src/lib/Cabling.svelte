@@ -58,7 +58,7 @@
     {const slot = $derived(draft.slots.get(cell))}
     <button class={['tile', { free: !slot, sel: !!slot && !draft.drawing && ui.selected === id(slot) }]}
       aria-label={slot ? `Cabinet ${id(slot)}` : `Row ${Math.floor(cell / draft.cols) + 1}, column ${cell % draft.cols + 1}, no port`}
-      style:background={slot && portFill[slot.port - 1]} style:left="{x(cell) - w / 2}px" style:top="{y(cell) - h / 2}px" style:width="{w - 1}px" style:height="{h - 1}px"
+      style:background={slot && portFill(slot.port)} style:left="{x(cell) - w / 2}px" style:top="{y(cell) - h / 2}px" style:width="{w - 1}px" style:height="{h - 1}px"
       onclick={(e) => click(e, cell)}>{#if slot && small >= 34}{id(slot)}{/if}</button>
   {/each}
   <svg aria-hidden="true" width={draft.cols * w} height={draft.rows * h}>

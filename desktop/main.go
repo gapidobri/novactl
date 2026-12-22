@@ -1,7 +1,8 @@
 // NovaCTL is the desktop app: a live view and control of one LED wall.
 //
 //	make build    build/bin/NovaCTL.app
-//	make fake     run against a simulated wall (NOVACTL_FAKE=1)
+//	make fake     run against a simulated wall (NOVACTL_FAKE=1);
+//	                 MODEL=vx1000 for one with 10 ports
 package main
 
 import (

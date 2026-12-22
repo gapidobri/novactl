@@ -381,8 +381,17 @@ writes go to the controller (device type 0) unless marked "card":
 
 Per-port controller registers are 9 bytes apart from `PortEnableAddr`
 (`0x02000050`): enable (1), width (2), height (2), offset X (2), offset Y (2),
-for ports 1–4 (`PortOccupancy` = 9; ports 5+ use other bases). Card counts are
-2 bytes apart from `0x03100000`. All values are LE16.
+for ports 1–4 (`PortOccupancy` = 9). Ports 5–8 start at `0x020000B0`, 9–16 at
+`0x02000130`. Card counts are 32 bytes apart from `0x03100000`, and from
+`0x03100200` for ports 9–16; the 2-byte values between are for function cards.
+All values are LE16. (From NovaLCT's code; the capture only has port 1.
+Until 2026-12-22 novactl wrote port n's count to `0x03100000` + 2(n-1).)
+
+Read from the VX1000 on 2026-12-22 (30 cards each on ports 1 and 2): the
+addresses above hold for all 10 ports. Ports 3, 5, 7 and 9 have the same count
+and area as port 1, and 4, 6, 8 and 10 the same as port 2; why isn't known
+(perhaps backup ports). novactl writes only the ports in the layout. The old bug had
+left 30 in `0x03100002`; it was set back to 0, not saved to flash.
 
 `novactl layout set` sends the rows above that it needs (screen offset and
 size, each port's area, card counts and positions, recalculate, video

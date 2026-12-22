@@ -32,11 +32,11 @@
   </div>
   <div class="group">
     <h3>Cabling</h3>
-    <div class="row"><span class="dim">Port</span>
+    <div class="row"><span class="dim">Port</span><div class="ports">
       {#each draft.paths as _, i (i)}
-        <button class={['port', { on: draft.port === i + 1 }]} aria-label="Port {i + 1}" aria-pressed={draft.port === i + 1} disabled={s.applying} onclick={() => (draft.port = i + 1)}><i style:background={portTint[i]}></i>{i + 1}</button>
+        <button class={['port', { on: draft.port === i + 1 }]} aria-label="Port {i + 1}" aria-pressed={draft.port === i + 1} disabled={s.applying} onclick={() => (draft.port = i + 1)}><i style:background={portTint(i + 1)}></i>{i + 1}</button>
       {/each}
-    </div>
+    </div></div>
     <div class="row"><span class="dim">Start</span>
       {#each corners as c (c.id)}
         <button class="corner" aria-label={c.name} title={c.name} disabled={s.applying || (!draft.path.length && !draft.free)} onclick={() => draft.start(c.id)}>
@@ -51,14 +51,14 @@
   </div>
   <div class="group loads">
     <h3>Port load</h3>
-    {#each loads as px, i (i)}
+    {#each loads as px, i (i)}{#if px || loads.length <= 4 || draft.port === i + 1}
       {const part = $derived(px / PORT_PIXELS)}
       <div class="load">
         <span>Port {i + 1}</span>
         <span class="bar"><span class={{ over: part > 1 }} style:width="{Math.min(1, part) * 100}%"></span></span>
         <span class={part > 1 ? 'err' : 'dim'}>{px ? `${draft.paths[i].length} cabinets, ${Math.round(part * 100)} %` : 'unused'}</span>
       </div>
-    {/each}
+    {/if}{/each}
   </div>
 </div>
 
@@ -71,8 +71,9 @@
   .grid input { height: 22px; padding: 0 6px; }
   .row { display: flex; align-items: center; gap: 6px; }
   .row > span { width: 40px; }
+  .ports { display: grid; grid-template-columns: repeat(5, 34px); gap: 6px; }
   .row button { height: 22px; padding: 0 10px; white-space: nowrap; }
-  .row .port { width: 44px; padding: 0; display: flex; align-items: center; justify-content: center; gap: 6px; }
+  .row .port { width: 34px; padding: 0; display: flex; align-items: center; justify-content: center; gap: 4px; }
   .port i { width: 9px; height: 9px; border-radius: 2px; }
   .row .corner { width: 44px; height: 38px; padding: 0; display: flex; align-items: center; justify-content: center; }
   .on, .on:active { background: #5A5A60; color: #fff; }

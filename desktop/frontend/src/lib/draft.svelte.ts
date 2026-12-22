@@ -6,9 +6,11 @@ export const MAX_SIDE = 64
 
 export type Corner = 'tl' | 'tr' | 'bl' | 'br'
 
-// The colours of ports 1-4 in the cabling view.
-export const portFill = ['#243140', '#30283C', '#20362C', '#3B2B22']
-export const portTint = ['#8FB3D9', '#B89AD6', '#8CC7A8', '#D9A88F'] // on small marks
+// The colours of the ports in the cabling view; they repeat after 10.
+const fills = ['#243140', '#30283C', '#20362C', '#3B2B22', '#3A2430', '#1F3639', '#35341F', '#282C44', '#2B3820', '#382A38']
+const tints = ['#8FB3D9', '#B89AD6', '#8CC7A8', '#D9A88F', '#D98FAE', '#86C5CC', '#CFC77F', '#9AA3E0', '#A9CC7F', '#CFA0CB'] // on small marks
+export const portFill = (port: number) => fills[(port - 1) % fills.length]
+export const portTint = (port: number) => tints[(port - 1) % tints.length]
 
 const wallKey = (s: wall.State) =>
   s.cards.length + ' ' + s.width + ' ' + s.cards.map((c) => `${c.port}.${c.card}@${c.x},${c.y}`).join(' ')

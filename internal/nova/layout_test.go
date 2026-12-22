@@ -48,8 +48,21 @@ func TestLayoutWritesMatchNovaLCT(t *testing.T) {
 	}
 }
 
+// The addresses NovaLCT's code computes.
+func TestPortRegisters(t *testing.T) {
+	for port, want := range map[int][2]uint32{
+		1: {0x02000050, 0x03100000}, 2: {0x02000059, 0x03100020}, 4: {0x0200006B, 0x03100060},
+		5: {0x020000B0, 0x03100080}, 8: {0x020000CB, 0x031000E0},
+		9: {0x02000130, 0x03100200}, 10: {0x02000139, 0x03100220}, 16: {0x0200016F, 0x031002E0},
+	} {
+		if got := [2]uint32{portReg(port), portCountReg(port)}; got != want {
+			t.Errorf("port %d: %08X, want %08X", port, got, want)
+		}
+	}
+}
+
 func TestParseLayoutGridRejects(t *testing.T) {
-	for _, bad := range []string{"", "1.1 1.2\n1.3", "1.1 x", "1.1 1.1", "1.1 1.3", "5.1", "offset 1"} {
+	for _, bad := range []string{"", "1.1 1.2\n1.3", "1.1 x", "1.1 1.1", "1.1 1.3", "17.1", "offset 1"} {
 		grid, ox, oy, err := ParseLayoutGrid(bad)
 		if err == nil {
 			_, err = BuildLayout(grid, 128, 128, ox, oy)

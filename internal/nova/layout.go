@@ -36,14 +36,38 @@ const (
 	regRealDviWidth  uint32 = 0x0200002C
 	regPortEnable    uint32 = 0x02000050 // PortEnableAddr; then width, height, offset X, Y (LE16)
 	portRegStride           = 9          // PortOccupancy
-	LayoutPorts             = 4          // ports past NewPortOccupancy use other bases
-	regPortCardCount uint32 = 0x03100000 // NumberOfCardOrBoardInPortAddr, 2 bytes per port
+	LayoutPorts             = 16         // more ports use other addresses again
+	regPortCardCount uint32 = 0x03100000 // NumberOfCardOrBoardInPortAddr
+	portCountStride         = 32         // NumOfCardAndBoardInPortOccupancy
 	regVideoEnclose  uint32 = 0x020001EC // SenderVideoEnclosingAddr: screen width, height
 	regTopoEnd       uint32 = 0x020000AE // Sender_TopoEndCmdAddraAddr
 	regRecalculate   uint32 = 0x01000012 // RecaculateParameterAddr
 	recalcPackID     byte   = 8          // SpecialPackID.RECACULATE_PARAMS_ID
 	regSaveSender    uint32 = 0x01000001 // SaveSendCardsParametersAddr
 )
+
+// portReg is the address of an output port's (1-based) area registers
+// (TGProtocolParser.GetPortEnableAddr): 4 ports, then 4 and 8 more elsewhere.
+func portReg(port int) uint32 {
+	switch i := uint32(port - 1); {
+	case i < 4:
+		return regPortEnable + portRegStride*i
+	case i < 8:
+		return 0x020000B0 + portRegStride*(i-4) // PortEnableNextAddr
+	default:
+		return 0x02000130 + portRegStride*(i-8) // PortEnableNext16Addr
+	}
+}
+
+// portCountReg is the address of a port's receiving card count
+// (GetNumberOfCardOrScanBoardInPortAddr). The other 15 counts of each port
+// are for function cards.
+func portCountReg(port int) uint32 {
+	if port <= 8 {
+		return regPortCardCount + portCountStride*uint32(port-1)
+	}
+	return 0x03100200 + portCountStride*uint32(port-9) // NumberOfCardOrBoardInPort16Addr
+}
 
 // CardPos is a card's position in its port's region, in pixels.
 type CardPos struct{ X, Y int }
@@ -248,13 +272,13 @@ func (l *ScreenLayout) Writes(sender byte) []LayoutWrite {
 		w(regRealDviWidth, le16(l.Width()), "real input width"),
 	}
 	for _, p := range l.Ports {
-		base := regPortEnable + uint32(portRegStride*(p.Port-1))
+		base := portReg(p.Port)
 		out = append(out,
 			w(base+5, le16(p.X), fmt.Sprintf("port %d offset X", p.Port)),
 			w(base+7, le16(p.Y), fmt.Sprintf("port %d offset Y", p.Port)),
 			w(base+1, le16(p.W), fmt.Sprintf("port %d width", p.Port)),
 			w(base+3, le16(p.H), fmt.Sprintf("port %d height", p.Port)),
-			w(regPortCardCount+uint32(2*(p.Port-1)), le16(len(p.Cards)), fmt.Sprintf("port %d card count", p.Port)),
+			w(portCountReg(p.Port), le16(len(p.Cards)), fmt.Sprintf("port %d card count", p.Port)),
 			w(base, []byte{0}, fmt.Sprintf("port %d enable (00, as NovaLCT)", p.Port)))
 	}
 	for _, p := range l.Ports {
@@ -406,7 +430,7 @@ func (c *Client) ReadPortRegion(sender byte, port, n int) (PortRegion, error) {
 		return pr, fmt.Errorf("port %d: the layout is only known for ports 1-%d", port, LayoutPorts)
 	}
 	s := Sender(sender)
-	base := regPortEnable + uint32(portRegStride*(port-1))
+	base := portReg(port)
 	var err error
 	for _, v := range []struct {
 		dst  *int
@@ -429,7 +453,7 @@ func (c *Client) ConfiguredCards(sender byte, port int) (int, error) {
 	if port < 1 || port > LayoutPorts {
 		return 0, fmt.Errorf("port %d: the layout is only known for ports 1-%d", port, LayoutPorts)
 	}
-	return c.readU16(Sender(sender), regPortCardCount+uint32(2*(port-1)))
+	return c.readU16(Sender(sender), portCountReg(port))
 }
 
 // ReadScreenLayout reads the current layout of the ports in counts (1-based

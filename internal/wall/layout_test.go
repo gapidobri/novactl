@@ -34,7 +34,7 @@ func controllerRegs(t *testing.T, r *rig) (out []byte) {
 		regs := [][2]int{{0x02000024, 2}, {0x02000026, 2}, {0x02000028, 2}, {0x0200002A, 2}, {0x0200002C, 2}, {0x020001EC, 4}, {portTable, 4096}, {portTable + 4096, 4096}}
 		for p := range 2 {
 			a := portArea + 9*p
-			regs = append(regs, [2]int{a, 1}, [2]int{a + 1, 2}, [2]int{a + 3, 2}, [2]int{a + 5, 2}, [2]int{a + 7, 2}, [2]int{0x03100000 + 2*p, 2})
+			regs = append(regs, [2]int{a, 1}, [2]int{a + 1, 2}, [2]int{a + 3, 2}, [2]int{a + 5, 2}, [2]int{a + 7, 2}, [2]int{0x03100000 + 32*p, 2})
 		}
 		for _, x := range regs {
 			b, err := c.Read(nova.Sender(0), uint32(x[0]), x[1])
@@ -129,6 +129,44 @@ func TestLayoutGrowsAndShrinks(t *testing.T) {
 		t.Errorf("%d cards %+v", len(s.Cards), s.Changes)
 	}
 	_ = r
+}
+
+// A VX1000 has 10 ports, with registers in three places.
+func TestLayoutVX1000(t *testing.T) {
+	r := &rig{w: nova.NewFakeWall().AsVX1000()}
+	e := start(t, r)
+	s := wait(t, e, "connected", connected)
+	if s.Ports != 10 || len(s.Cards) != 32 {
+		t.Fatalf("%d ports, %d cards", s.Ports, len(s.Cards))
+	}
+	must(t, e.EnterConfig())
+	g := columns(8, 4)
+	var five, ten []nova.Slot
+	for i := range 8 {
+		five, ten = append(five, nova.Slot{Port: 5, Card: i + 1}), append(ten, nova.Slot{Port: 10, Card: i + 1})
+	}
+	must(t, e.SetLayout(append(g, five, ten)))
+	r.with(func() {
+		c := nova.NewClient(r.w)
+		for port, y := range map[int]int{5: 512, 10: 640} {
+			p, err := c.ReadPortRegion(0, port, 8)
+			n, err2 := c.ConfiguredCards(0, port)
+			if err != nil || err2 != nil || p.Y != y || p.W != 1024 || n != 8 || p.Cards[7].X != 896 {
+				t.Errorf("port %d: %+v, %d cards, %v %v", port, p, n, err, err2)
+			}
+		}
+	})
+	if s := e.State(); s.Height != 768 || find(s, 10, 8).Y != 640 {
+		t.Errorf("%d high", s.Height)
+	}
+	g[0][0] = nova.Slot{Port: 11, Card: 1}
+	if e.SetLayout(g) == nil {
+		t.Error("port 11 accepted")
+	}
+	must(t, e.LeaveConfig(LeaveRevert))
+	if s := e.State(); s.Width != 1024 || s.Height != 512 || len(s.Cards) != 32 {
+		t.Errorf("after Revert: %d x %d, %d cards", s.Width, s.Height, len(s.Cards))
+	}
 }
 
 func TestLayoutRefused(t *testing.T) {

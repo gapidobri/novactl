@@ -9,7 +9,7 @@ dev:
 
 # Against a simulated wall
 fake:
-	NOVACTL_FAKE=1 $(WAILS) dev
+	NOVACTL_FAKE=$(or $(MODEL),1) $(WAILS) dev
 
 check:
 	cd frontend && npm run check

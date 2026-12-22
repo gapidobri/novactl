@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -82,6 +83,9 @@ func (s *simulated) Open(id string) (wall.Link, error) {
 	}
 	if s.w == nil {
 		s.w = nova.NewFakeWall()
+		if os.Getenv("NOVACTL_FAKE") == "vx1000" {
+			s.w.AsVX1000()
+		}
 	}
 	return simLink{s.w}, nil
 }
