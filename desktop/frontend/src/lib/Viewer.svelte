@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { wall } from '../../wailsjs/go/models'
-  import { ui, wallState, refresh, cardId, temp, volt, healthClass, setScreen } from './wall.svelte'
+  import { ui, wallState, refresh, cardId, temp, volt, compare, healthClass, setScreen } from './wall.svelte'
   import { tempColor, voltColor, tempLegend, voltLegend, median } from './scale'
   import { patterns } from './patterns'
   import { draft } from './draft.svelte'
@@ -26,6 +26,7 @@
   // In Configuration the overlay follows the tab; Processor shows the pattern.
   const overlay = $derived(s.config ? 'id' : ui.overlay)
   const pattern = $derived(s.config && s.screen !== 'black' ? patterns.find((p) => p.id === s.pattern && p.id !== 'off') : undefined)
+  const comparing = $derived(s.config && ui.tab === 'cabinets' && !pattern)
   const history = $derived(overlay === 'temp' || overlay === 'volt' ? wallState.history : null)
   const usable = $derived((s.phase === 'connected' || s.phase === 'reading') && !s.applying)
   const selected = $derived(s.cards.find((c) => cardId(c) === ui.selected))
@@ -39,7 +40,7 @@
     s.phase === 'searching' ? s.problem || 'Looking for a controller…'
       : s.phase === 'choosing' ? 'More than one controller found'
       : s.phase === 'connecting' ? s.problem || 'Connecting…'
-      : s.applying ? 'Applying the layout…'
+      : s.applying ? s.job + '…'
       : s.cards.length ? ''
       : s.phase === 'reading' ? 'Reading the wall…' : 'No receiving cards reply')
 
@@ -57,6 +58,10 @@
     const id = cardId(c)
     if (s.screen === 'black' && c.health !== 'missing') return { main: id, sub: '', cls: '' }
     if (c.health === 'missing') return { main: id, sub: 'no reply', cls: 'err' }
+    if (comparing) {
+      const how = compare(c, selected)
+      return { main: id, sub: how || (c.configError ? "can't read" : s.checking ? 'reading' : ''), cls: how === 'differs' || !how && c.configError ? 'warn' : '' }
+    }
     const cls = healthClass(c.health)
     if (overlay === 'temp') return { main: temp(c) || '–', sub: id, cls: '' }
     if (overlay === 'volt') return { main: volt(c) || '–', sub: id, cls: '' }
@@ -77,7 +82,7 @@
 <main>
   <div class="bar">
     {#if s.config}
-      <span class="dim">Overlay</span><span>{cabling ? 'Cabling' : pattern ? 'Test pattern' : 'None'}</span>
+      <span class="dim">Overlay</span><span>{cabling ? 'Cabling' : comparing ? 'Card configuration' : pattern ? 'Test pattern' : 'None'}</span>
     {:else}
     <label class="dim">Overlay
       <select bind:value={ui.overlay} onchange={refresh}>
@@ -104,7 +109,7 @@
           {const t = $derived(tile(c))}
           {const size = $derived(Math.min(c.w, c.h) * scale)}
           {const pts = $derived(c.health !== 'missing' && s.screen !== 'black' ? spark(i) : '')}
-          <button class={[`tile ${c.health}`, { patterned: !!pattern && c.health !== 'missing', black: s.screen === 'black' && c.health !== 'missing', plain: overlay !== 'status', values: overlay === 'temp' || overlay === 'volt', sel: ui.selected === cardId(c) }]}
+          <button class={[`tile ${c.health}`, { differs: comparing && compare(c, selected) === 'differs', patterned: !!pattern && c.health !== 'missing', black: s.screen === 'black' && c.health !== 'missing', plain: overlay !== 'status', values: overlay === 'temp' || overlay === 'volt', sel: ui.selected === cardId(c), lit: s.identify === cardId(c) }]}
             aria-label="Cabinet {cardId(c)}"
             style:background={color(c)} style:left="{c.x * scale}px" style:top="{c.y * scale}px" style:width="{c.w * scale - 1}px" style:height="{c.h * scale - 1}px"
             onclick={() => (ui.selected = cardId(c))}>
@@ -152,7 +157,10 @@
   .tile.missing, .tile.missing:active, .tile.hot:not(.plain) { background: #3B1F1D !important; }
   .tile.missing.values, .tile.missing.values:active { background: #1C1C1E !important; }
   .tile.warm:not(.plain), .tile.low:not(.plain) { background: #3A3420 !important; }
+  .tile.differs { background: #3A3420 !important; }
   .tile.black { background: #000 !important; }
+  .tile.lit { background: #F2F2F2 !important; }
+  .tile.lit span { color: #161618 !important; }
   .tile.sel { box-shadow: inset 0 0 0 2px var(--bright); }
   .tile span { position: relative; white-space: nowrap; }
   .patterned span { background: #161618; padding: 0 3px; }

@@ -8,7 +8,7 @@ export const ui = $state({
   overlay: 'status' as Overlay,
   selected: '', // card id
   cards: true,
-  tab: 'layout' as 'layout' | 'processor', // of Configuration mode
+  tab: 'layout' as 'layout' | 'processor' | 'cabinets', // of Configuration mode
   error: '', // of the last command, if it failed
 })
 
@@ -74,9 +74,28 @@ export const leaveConfig = (how: string) => quiet(App.LeaveConfig(how))
 export const setKelvin = (k: number) => quiet(App.SetKelvin(k))
 export const setColor = (r: number, g: number, b: number) => quiet(App.SetColor(r, g, b))
 export const setLayout = (grid: { port: number, card: number }[][]) => quiet(App.SetLayout(grid))
+export const checkCards = (full: boolean) => quiet(App.CheckCards(full))
+export const identify = (id: string) => quiet(App.Identify(id))
+export const sendConfig = (from: string) => quiet(App.SendConfig(from))
+export const openConfig = () => quiet(App.OpenConfig(''))
 export const setPattern = (name: string) => quiet(App.SetPattern(name))
 
 export const cardId = (c: wall.Card) => `${c.port}.${String(c.card).padStart(2, '0')}`
+// Why a card configuration can't be sent now, or ''.
+export function sendProblem(s: wall.State) {
+  if (s.phase === 'reading') return 'Reading the wall'
+  if (s.phase !== 'connected') return 'Not connected to the controller'
+  if (s.screen === 'black' || s.screen === 'freeze') return 'Return the screen to Normal first'
+  if (s.pattern !== 'off') return 'Turn the test pattern off first'
+  if (s.screen !== 'normal') return "The screen's state can't be read"
+  if (s.fading) return 'Wait for the brightness fade'
+  return s.cards.some((c) => c.health !== 'missing') ? '' : 'No cabinet replies'
+}
+
+// How a card's configuration compares with another one's.
+export const compare = (c: wall.Card, like: wall.Card | undefined) =>
+  c.health === 'missing' ? 'no reply' : !c.config || !like?.config ? '' : c.config === like.config ? 'matches' : 'differs'
+
 export const temp = (c: wall.Card) => (c.temperature == null ? '' : c.temperature.toFixed(1) + '°')
 export const volt = (c: wall.Card) => (c.voltage == null ? '' : c.voltage.toFixed(1) + ' V')
 

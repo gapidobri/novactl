@@ -9,8 +9,8 @@ import (
 )
 
 // Configuration mode: colour and test patterns reach the wall at once, a
-// layout when it is applied. The
-// settings on entering are kept, so that leaving can put them back.
+// layout when it is applied. The settings on entering are kept, so that leaving
+// can put them back; the cards' own configuration isn't.
 
 func colorName(v nova.RGB) string {
 	if k, ok := nova.DefaultColorTemps.Reverse(v); ok {
@@ -46,6 +46,9 @@ func (e *Engine) changes() []Change {
 	if e.layoutChanged() {
 		out = append(out, e.layoutChange())
 	}
+	if e.sentFrom != "" {
+		out = append(out, Change{"Card configuration", "", "from " + e.sentFrom})
+	}
 	if !e.briOK || !e.rgbOK {
 		return out
 	}
@@ -73,6 +76,7 @@ func (e *Engine) EnterConfig() error {
 		}
 		now := e.current()
 		e.entry, e.oldLayout = &now, nil
+		e.forgetSent()
 		return nil
 	})
 }
@@ -104,10 +108,15 @@ func (e *Engine) leave(how string) error {
 	if e.c == nil {
 		if how == LeaveKeep {
 			e.entry, e.oldLayout = nil, nil
+			e.forgetSent()
 			return nil
 		}
 		return errNotConnected
 	}
+	if e.s.Job != "" {
+		return errBusy
+	}
+	e.endIdentify()
 	if e.s.Pattern != "off" {
 		if err := e.c.ClearTestMode(nova.AllCards); err != nil {
 			return fmt.Errorf("test pattern: %w", err)
@@ -132,6 +141,7 @@ func (e *Engine) leave(how string) error {
 		return fmt.Errorf("unknown way to leave: %q", how)
 	}
 	e.entry, e.oldLayout = nil, nil
+	e.forgetSent()
 	return nil
 }
 
@@ -158,6 +168,10 @@ func (e *Engine) revert(to settings) error {
 	}
 	e.s.Unsaved, e.s.Saved, e.layoutUnsaved = to.unsaved, to.saved, to.layoutUnsaved
 	e.logf("", "Configuration changes reverted")
+	if e.sentFrom != "" {
+		e.s.Unsaved, e.s.Saved = true, false
+		e.logf("warn", "The cabinets keep the card configuration from %s until they are power-cycled", e.sentFrom)
+	}
 	return nil
 }
 
@@ -231,6 +245,10 @@ func (e *Engine) SetPattern(name string) error {
 		if e.s.Screen == ScreenBlack || e.s.Screen == ScreenFreeze {
 			return errors.New("return the screen to Normal before changing the test pattern")
 		}
+		if e.s.Job != "" {
+			return errBusy
+		}
+		e.endIdentify()
 		if err := e.c.SetTestMode(nova.AllCards, m); err != nil {
 			return fmt.Errorf("test pattern: %w", err)
 		}

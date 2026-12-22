@@ -229,8 +229,14 @@ VX4S-N (USB product string "Nova VX4SN", USB serial "00000000001B"), Nov 2026:
   `MaxCommuPackageSize` parts (default 256; `PackageBase.GetPartInfo`), and
   novactl now does the same. NovaLCT can raise the limit when controller
   register 0x06 reads 0xA8, taking the new limit from the LE16 at 0x07
-  (`ControllerProcessor.ReadMaxPackageSize`). novactl doesn't check this
-  and always uses 256.
+  (`ControllerProcessor.ReadMaxPackageSize`). The NovaCTL app does this for
+  reads; writes, and the `novactl` command, always use 256.
+- **VX1000 (2026-12-22, model 0x620C, 60 cards of model 0x4509 on 2 ports):**
+  reading works: cards, layout, brightness, status and whole card
+  configurations. Register 0x06 reads `A8 00 04`, and card reads of 1024 bytes
+  return the same data as 256. A request takes 5-6 ms, against 1-2 ms on the
+  VX4S-N. The app compared all 60 cards in 110 s.
+  Sending a card configuration to the whole wall from the app works.
 - **Commands confirmed on the wall (2026-12-01, 4 cards, model 0x4509, FPGA/MCU
   4.5.0.0; controller MCU/FPGA 1.1.0.0):** `versions`, `status` (29–33 °C,
   4.4–4.5 V), `test` patterns, `colortemp`, `screen black|freeze|normal`,
@@ -296,6 +302,12 @@ block), sleeping each block's delay after its write. If the file has no
 port it sends **once as a broadcast** (port 0xFF and/or card 0xFFFF), not
 card by card.
 
+NovaLCT doesn't verify a send: `SendConfigArray` has no read-back, and it
+reports success once the writes are acknowledged. In `ledproc_capture.pcapng`
+it only re-reads about 5 KB per card afterwards, to refresh its own pages, and
+never reads the 128 KB table at `0x04000000`. The NovaCTL app reads back
+everything but that table after a send, and that one too on "Full check".
+
 First live apply (Dec 2026, port 1 card 0, `-keep-brightness`): all 632
 writes got ack 0, and the read-back is unchanged (the card already held
 this config). **The picture never went black**, so this firmware may
@@ -320,7 +332,8 @@ after two different table pages, and leaves them out. So a retrieved file
 doesn't set them; whether a card that never had them needs them is unknown.
 The file has no XML (NovaLCT then rejects it). The block list is only known
 for card model 0x4509 with MBI5252; others are refused.
-Tested against the simulated card only, not yet on hardware.
+Retrieving works on real cards behind a VX1000 (Dec 2026), and leaves out the
+same six blocks there.
 
 ### Screen connection (card positions)
 
@@ -378,7 +391,7 @@ settings, cabinet sizes (already in the cards), "SSPE" and "NSSD". So after a
 novactl layout change NovaLCT's "Read from HW" still shows its own last copy.
 `layout save` sends only the controller save (`0x01000001`, reserved 6); the
 VX4S-N acknowledged it after 2.1 s, so novactl waits up to 5 s.
-Untested on hardware yet.
+The same writes work on the wall from the NovaCTL app (Dec 2026).
 
 Not decoded: the "NSSD" blob format (`NewSoftSpaceBasicAccessor`) and the
 "SSPE" block.

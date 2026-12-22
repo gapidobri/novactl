@@ -119,7 +119,7 @@ func (fc *FakeController) Exchange(req []byte, _ int) ([]byte, error) {
 			return reply.EncodeReply(), nil
 		}
 		for _, regs := range regsets {
-			regs[f.Addr] = append([]byte(nil), f.Data...)
+			store(regs, f.Addr, f.Data)
 			// a write to channel registers updates the 3-byte block too
 			if f.Addr >= regRedBright && f.Addr <= regBlueBright {
 				blk := regs[regRedBright]
@@ -143,6 +143,22 @@ func (fc *FakeController) Exchange(req []byte, _ int) ([]byte, error) {
 
 // lookup returns n bytes at addr, which may fall inside a longer register
 // block (multi-part reads continue at base+256, base+512...).
+// store writes data to every range that overlaps it, or adds a new one.
+func store(regs map[uint32][]byte, addr uint32, data []byte) {
+	covered := false
+	for base, v := range regs {
+		lo, hi := max(addr, base), min(int64(addr)+int64(len(data)), int64(base)+int64(len(v)))
+		if int64(lo) >= hi {
+			continue
+		}
+		copy(v[lo-base:], data[lo-addr:hi-int64(addr)])
+		covered = covered || lo == addr && hi == int64(addr)+int64(len(data))
+	}
+	if !covered {
+		regs[addr] = append([]byte(nil), data...)
+	}
+}
+
 func lookup(regs map[uint32][]byte, addr uint32, n int) ([]byte, bool) {
 	if v, ok := regs[addr]; ok && len(v) >= n {
 		return v[:n], true

@@ -10,6 +10,12 @@ export namespace wall {
 	    health: string;
 	    temperature?: number;
 	    voltage?: number;
+	    module: string;
+	    chip: string;
+	    scan: string;
+	    config: string;
+	    configError: string;
+	    fileMatch: boolean;
 	
 	    static createFrom(source: any = {}) {
 	        return new Card(source);
@@ -26,6 +32,12 @@ export namespace wall {
 	        this.health = source["health"];
 	        this.temperature = source["temperature"];
 	        this.voltage = source["voltage"];
+	        this.module = source["module"];
+	        this.chip = source["chip"];
+	        this.scan = source["scan"];
+	        this.config = source["config"];
+	        this.configError = source["configError"];
+	        this.fileMatch = source["fileMatch"];
 	    }
 	}
 	export class Change {
@@ -42,6 +54,28 @@ export namespace wall {
 	        this.what = source["what"];
 	        this.from = source["from"];
 	        this.to = source["to"];
+	    }
+	}
+	export class ConfigFile {
+	    name: string;
+	    module: string;
+	    chip: string;
+	    scan: string;
+	    w: number;
+	    h: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new ConfigFile(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.name = source["name"];
+	        this.module = source["module"];
+	        this.chip = source["chip"];
+	        this.scan = source["scan"];
+	        this.w = source["w"];
+	        this.h = source["h"];
 	    }
 	}
 	export class Device {
@@ -119,6 +153,11 @@ export namespace wall {
 	    gamma: number;
 	    ports: number;
 	    applying: boolean;
+	    job: string;
+	    checking: boolean;
+	    check: string;
+	    file?: ConfigFile;
+	    identify: string;
 	    unsaved: boolean;
 	    saved: boolean;
 	    saving: boolean;
@@ -154,6 +193,11 @@ export namespace wall {
 	        this.gamma = source["gamma"];
 	        this.ports = source["ports"];
 	        this.applying = source["applying"];
+	        this.job = source["job"];
+	        this.checking = source["checking"];
+	        this.check = source["check"];
+	        this.file = this.convertValues(source["file"], ConfigFile);
+	        this.identify = source["identify"];
 	        this.unsaved = source["unsaved"];
 	        this.saved = source["saved"];
 	        this.saving = source["saving"];

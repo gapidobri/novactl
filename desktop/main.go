@@ -40,6 +40,7 @@ func main() {
 		BackgroundColour: &options.RGBA{R: 0x1C, G: 0x1C, B: 0x1E, A: 255},
 		Mac:              &mac.Options{Appearance: mac.NSAppearanceNameDarkAqua},
 		OnStartup: func(uiCtx context.Context) {
+			app.ctx = uiCtx
 			app.engine = wall.New(f, wall.DefaultTiming, func() { runtime.EventsEmit(uiCtx, "changed") })
 			app.engine.OnLevel = func(p float64) { runtime.EventsEmit(uiCtx, "level", p) }
 			go func() { defer close(done); app.engine.Run(ctx) }()

@@ -56,6 +56,11 @@ type card struct {
 	last    sample
 	samples []sample
 	retryAt time.Time
+
+	tables   *nova.CardTables // without the data; nil = not checked
+	sums     map[uint32]uint64
+	checkErr string
+	checkAt  time.Time // when to try again after a failed check
 }
 
 func (c *card) target() nova.Target { return nova.Card(0, byte(c.Port-1), uint16(c.Num-1)) }
@@ -105,15 +110,17 @@ type Engine struct {
 	// oldLayout is the layout on entering Configuration mode; nil until a new
 	// one is applied.
 	oldLayout     *oldLayout
-	layoutUnsaved bool      // in the controller's flash; the rest is in the cards'
-	layoutBroken  bool      // a change stopped half way
-	rgbLog        time.Time // when the newest log line became a colour change; zero = it isn't one
-	rgbFrom       nova.RGB  // where that line starts
-	want          string    // serial of the controller to come back to
-	pick          string    // device ID the user picked
-	scan          chan scanResult
-	scanned       bool
-	now           func() time.Time
+	layoutUnsaved bool // in the controller's flash; the rest is in the cards'
+	layoutBroken  bool // a change stopped half way
+	cabinets
+	ctx     context.Context
+	rgbLog  time.Time // when the newest log line became a colour change; zero = it isn't one
+	rgbFrom nova.RGB  // where that line starts
+	want    string    // serial of the controller to come back to
+	pick    string    // device ID the user picked
+	scan    chan scanResult
+	scanned bool
+	now     func() time.Time
 }
 
 type scanResult struct {
@@ -155,6 +162,18 @@ func (e *Engine) publish() {
 	}
 	s.Log = append([]LogEntry{}, e.log...)
 	s.Devices = append([]Device{}, e.s.Devices...)
+	for i, c := range e.cards {
+		s.Cards[i].Config, s.Cards[i].FileMatch, s.Cards[i].ConfigError = c.config(), e.matchesFile(c), c.checkErr
+	}
+	s.Checking = e.checkingNow || e.nextCheck() != nil
+	switch {
+	case !e.check:
+		s.Check = ""
+	case e.quick:
+		s.Check = "quick"
+	default:
+		s.Check = "full"
+	}
 	s.Config, s.Changes = e.entry != nil, e.changes()
 	now := e.now()
 	temp := buildHistory(e.cards, now, func(s sample) float64 { return s.temp }, 20)
@@ -179,8 +198,10 @@ func (e *Engine) logf(level, format string, args ...any) {
 // Run connects and polls until ctx ends. It never writes to the wall by
 // itself, and leaves it as it is on return.
 func (e *Engine) Run(ctx context.Context) {
+	e.ctx = ctx
 	defer close(e.done)
 	defer e.closeLink()
+	defer e.endIdentify()
 	for ctx.Err() == nil {
 		if e.link == nil {
 			e.seek(ctx)
@@ -363,11 +384,15 @@ func (e *Engine) open(id string) {
 	d = describe(d, ci)
 	same := e.want != "" && e.want == d.Serial
 	e.link, e.c = l, c
+	c.MaxRead = c.ReadMaxPacket(0)
+	e.stale = nova.StaleTables{}
 	e.want = d.Serial
 	if !same { // a different wall
 		e.cards = nil
 		e.s.Width, e.s.Height, e.s.Unsaved = 0, 0, false
 		e.entry, e.oldLayout, e.layoutUnsaved, e.layoutBroken = nil, nil, false, false
+		e.cardsBroken = false
+		e.forgetSent()
 	}
 	e.briOK, e.s.Brightness, e.s.Saved = false, -1, false
 	e.s.Screen, e.s.Pattern, e.s.Gamma, e.s.Firmware = ScreenUnknown, "off", 0, ""
@@ -428,6 +453,7 @@ func (e *Engine) watch(ctx context.Context) error {
 	if err := e.readWall(ctx); err != nil {
 		return err
 	}
+	e.endIdentify() // if the connection was lost meanwhile
 	for {
 		next := time.After(e.t.Poll)
 		if err := e.poll(ctx); err != nil {
@@ -438,6 +464,15 @@ func (e *Engine) watch(ctx context.Context) error {
 		for waiting := true; waiting; {
 			if err := e.service(ctx); err != nil {
 				return err
+			}
+			if c := e.nextCheck(); c != nil {
+				e.checkCard(c)
+				select {
+				case <-next:
+					waiting = false
+				default:
+				}
+				continue
 			}
 			var step <-chan time.Time
 			if e.fade != nil {
@@ -543,6 +578,7 @@ func (e *Engine) readWall(ctx context.Context) error {
 				c = &card{Card: Card{Port: port, Num: i + 1, Health: Unknown}, last: sample{temp: math.NaN(), volt: math.NaN()}}
 			}
 			c.retryAt = time.Time{}
+			c.forget()
 			if i >= len(online) || !online[i] {
 				e.miss(c)
 			} else if c.Health == Missing {
@@ -572,7 +608,7 @@ func (e *Engine) readWall(ctx context.Context) error {
 		if err != nil || p.Width <= 0 || p.Height <= 0 || p.Width == 0xFFFF || p.Height == 0xFFFF {
 			continue
 		}
-		c.W, c.H = p.Width, p.Height
+		c.setParams(p)
 		if std.Width == 0 {
 			std = p
 		}
@@ -619,6 +655,7 @@ func (e *Engine) ask(c *card) bool {
 	if c.Health == Missing {
 		e.logf("", "%s is replying again", c.id())
 		c.Health = Unknown
+		c.forget()                  // it may be another card
 		for _, o := range e.cards { // the ones behind it may be back too
 			if o.Port == c.Port {
 				o.retryAt = time.Time{}
@@ -741,6 +778,9 @@ func (e *Engine) readLevels() {
 }
 
 func (e *Engine) readScreen(p *card) {
+	if e.s.Identify == p.id() {
+		return
+	}
 	st, err := e.c.ReadScreenState(p.target())
 	if err != nil {
 		return
@@ -916,6 +956,7 @@ func (e *Engine) SetScreen(mode string) error {
 		default:
 			return fmt.Errorf("unknown screen mode %q", mode)
 		}
+		e.endIdentify()
 		if err := e.c.SetScreenMode(nova.AllCards, m); err != nil {
 			return fmt.Errorf("%s: %w", strings.ToLower(text), err)
 		}
@@ -939,6 +980,13 @@ func (e *Engine) Save() error {
 }
 
 func (e *Engine) save() error {
+	if e.s.Job != "" {
+		return errBusy
+	}
+	if e.cardsBroken {
+		return errors.New("the card configuration was only partly sent: send it again before saving")
+	}
+	e.endIdentify()
 	p := e.probe()
 	if p == nil {
 		return errors.New("can't save: no card replies")
@@ -970,6 +1018,7 @@ func (e *Engine) save() error {
 		}
 	}
 	e.s.Unsaved, e.s.Saved, e.oldLayout = false, true, nil
+	e.sentFrom = ""
 	if e.entry != nil { // the saved state is what Revert goes back to now
 		now := e.current()
 		e.entry = &now

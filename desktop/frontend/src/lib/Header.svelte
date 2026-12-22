@@ -55,11 +55,11 @@
   </div>
   <div class="flash">
     {#if s.saving}<span class="dim">Saving…</span>
-    {:else if s.unsaved}<button class="warn" disabled={s.phase !== 'connected' || s.screen !== 'normal' || s.fading || s.applying}
+    {:else if s.unsaved}<button class="warn" disabled={s.phase !== 'connected' || s.screen !== 'normal' || s.fading || !!s.job}
         title={s.screen !== 'normal' ? 'Return the screen to Normal first' : 'Save to flash'} onclick={save}>Not saved to flash</button>
     {:else if s.saved}<span class="dim">Saved</span>{/if}
   </div>
-  <button class={['configure', { active: s.config }]} disabled={!s.config && s.phase !== 'connected' || s.saving || s.applying} onclick={configure}>{s.config ? 'Done configuring' : 'Configure'}</button>
+  <button class={['configure', { active: s.config }]} disabled={!s.config && s.phase !== 'connected' || s.saving || !!s.job} onclick={configure}>{s.config ? 'Done configuring' : 'Configure'}</button>
 </header>
 {#if leaving}<LeaveDialog {s} onclose={() => (leaving = false)} />{/if}
 

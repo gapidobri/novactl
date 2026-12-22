@@ -20,7 +20,7 @@ const (
 )
 
 // The two tables whose last page primes the card's read buffer, see
-// staleBlock.
+// StaleBlock.
 const (
 	primeAddrA uint32 = 0x03005700
 	primeAddrB uint32 = 0x0401FF00
@@ -44,7 +44,7 @@ func retrieveSteps(totalPoints int) []retrieveStep {
 		{addr: 0x03002000, n: 4096},
 		{addr: 0x03004000, n: 4096},
 		{addr: 0x03005000, n: 2048},
-		{addr: 0x04000000, n: 131072},
+		{addr: regScanTable, n: 131072},
 		{addr: 0x05000000, n: 2048},
 		{addr: 0x06000200, n: 512},
 		{addr: 0x06000000, n: 512},
@@ -105,21 +105,50 @@ func (c *Client) RetrieveRcfgx(t Target) (r *Rcfgx, omitted []uint32, err error)
 		return nil, nil, errors.New("the card is showing a test pattern, blackout or freeze, which would end up in the file; run \"novactl screen normal\" first")
 	}
 
+	return c.retrieve(t, p, nil, false)
+}
+
+// regScanTable is NovaLCT's ScanBoardRunLineTableAddr: 128 of a card's 160 KB.
+const regScanTable uint32 = 0x04000000
+
+// retrieve remembers in stale, unless it is nil, which blocks are stale: it is
+// the same for all cards of a type, and takes four reads per block to find out.
+// quick leaves out the scan table, which is most of the data.
+func (c *Client) retrieve(t Target, p CardParams, stale map[uint32]bool, quick bool) (r *Rcfgx, omitted []uint32, err error) {
+	var refused AckError
 	r = &Rcfgx{}
 	for _, s := range retrieveSteps(p.TotalPoints) {
+		if quick && s.addr == regScanTable {
+			omitted = append(omitted, s.addr)
+			continue
+		}
 		b := RcfgxBlock{Addr: s.addr, Data: []byte{s.ctl}, Delay: time.Duration(s.delay) * time.Millisecond}
 		if s.n > 0 {
 			if s.addr>>24 > 0x06 {
-				stale, err := c.staleBlock(t, s.addr)
-				if err != nil {
-					return nil, nil, fmt.Errorf("0x%08X: %w", s.addr, err)
+				skip, known := stale[s.addr]
+				if !known {
+					skip, err = c.StaleBlock(t, s.addr)
+					if errors.As(err, &refused) {
+						skip, err = true, nil
+					}
+					if err != nil {
+						return nil, nil, fmt.Errorf("0x%08X: %w", s.addr, err)
+					}
+					if stale != nil {
+						stale[s.addr] = skip
+					}
 				}
-				if stale {
+				if skip {
 					omitted = append(omitted, s.addr)
 					continue
 				}
 			}
-			if b.Data, err = c.Read(t, s.addr, s.n); err != nil {
+			b.Data, err = c.Read(t, s.addr, s.n)
+			if errors.As(err, &refused) && s.addr != regCardParams {
+				omitted = append(omitted, s.addr)
+				continue
+			}
+			if err != nil {
 				return nil, nil, fmt.Errorf("0x%08X: %w", s.addr, err)
 			}
 		}
@@ -129,11 +158,11 @@ func (c *Client) RetrieveRcfgx(t Target) (r *Rcfgx, omitted []uint32, err error)
 	return r, omitted, nil
 }
 
-// staleBlock reports whether the card doesn't really return the block at
+// StaleBlock reports whether the card doesn't really return the block at
 // addr. For some addresses it answers ack 0 with whatever its buffer holds,
 // which is the last page read from the big 0x03/0x04 tables. So read the
 // block after two different such pages: real data doesn't follow them.
-func (c *Client) staleBlock(t Target, addr uint32) (bool, error) {
+func (c *Client) StaleBlock(t Target, addr uint32) (bool, error) {
 	var prime, got [2][]byte
 	for i, pa := range []uint32{primeAddrA, primeAddrB} {
 		var err error

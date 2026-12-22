@@ -8,7 +8,8 @@ import (
 )
 
 // FakeWall is a simulated VX4S-N driving 8 x 4 cabinets on 2 ports, with
-// changing temperatures, one warm card and one that doesn't reply. The
+// changing temperatures, one warm card, one with another configuration and one
+// that doesn't reply. The
 // desktop app's NOVACTL_FAKE mode uses it.
 type FakeWall struct {
 	*FakeController
@@ -24,7 +25,7 @@ func NewFakeWall() *FakeWall {
 	const perPort, cols, cab = 16, 8, 128
 	s.Ports = make([][]FakeCard, 2)
 	for p := range s.Ports {
-		for range perPort {
+		for n := range perPort {
 			regs := make(map[uint32][]byte, len(proto0))
 			for a, v := range proto0 {
 				regs[a] = append([]byte(nil), v...)
@@ -32,6 +33,31 @@ func NewFakeWall() *FakeWall {
 			regs[regBrightness] = []byte{163}
 			regs[regKillMode] = []byte{0}
 			regs[regLockMode] = []byte{0}
+			regs[regCardModelID] = le16(int(retrieveCardModel))
+			for i, st := range retrieveSteps(fakeTotalPoints) {
+				if st.n == 0 {
+					continue
+				}
+				d := make([]byte, st.n)
+				for k := range d {
+					d[k] = byte(k*7 + k>>8*13 + i)
+				}
+				if st.addr>>24 == 2 {
+					copy(d, proto0[regCardParams])
+					d[12] = retrieveChip
+					copy(d[1:], []byte{163, 255, 255, 255})
+					clear(d[0x100:0x103])
+				}
+				if p == 0 && n == 5 && st.addr == regRedGammaTbl {
+					d[40]++
+				}
+				for a, v := range regs { // single registers inside the table
+					if a >= st.addr && int(a-st.addr) < len(d) {
+						copy(v, d[a-st.addr:])
+					}
+				}
+				regs[st.addr] = d
+			}
 			s.Ports[p] = append(s.Ports[p], FakeCard{Regs: regs})
 		}
 	}

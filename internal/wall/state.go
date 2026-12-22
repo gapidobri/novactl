@@ -76,6 +76,14 @@ type Card struct {
 	Health      Health   `json:"health"`
 	Temperature *float64 `json:"temperature"`
 	Voltage     *float64 `json:"voltage"`
+	Module      string   `json:"module"` // size in pixels; "" = not read
+	Chip        string   `json:"chip"`
+	Scan        string   `json:"scan"`
+	// Config is the same for cards with the same configuration; "" = not
+	// checked.
+	Config      string `json:"config"`
+	ConfigError string `json:"configError"` // why it couldn't be checked
+	FileMatch   bool   `json:"fileMatch"`   // the same as State.File
 }
 
 func (c *Card) id() string { return fmt.Sprintf("%d.%02d", c.Port, c.Num) }
@@ -94,6 +102,16 @@ type Change struct {
 	To   string `json:"to"`
 }
 
+// ConfigFile is an opened .rcfgx.
+type ConfigFile struct {
+	Name   string `json:"name"`
+	Module string `json:"module"`
+	Chip   string `json:"chip"`
+	Scan   string `json:"scan"`
+	W      int    `json:"w"`
+	H      int    `json:"h"`
+}
+
 // State is everything the UI shows.
 type State struct {
 	Phase    Phase    `json:"phase"`
@@ -108,21 +126,26 @@ type State struct {
 	LayoutKnown bool   `json:"layoutKnown"` // false: cards are drawn in cabling order
 	Cards       []Card `json:"cards"`
 
-	Screen     string  `json:"screen"`
-	Brightness int     `json:"brightness"` // percent; -1 = not read yet; the target during a fade
-	Fading     bool    `json:"fading"`
-	ColorTemp  string  `json:"colorTemp"`
-	Kelvin     int     `json:"kelvin"` // 0 = custom, or not read yet
-	Red        int     `json:"red"`    // 0-255; -1 = not read yet
-	Green      int     `json:"green"`
-	Blue       int     `json:"blue"`
-	Pattern    string  `json:"pattern"`  // test pattern, a nova.TestModeNames key; "off" = none
-	Gamma      float64 `json:"gamma"`    // 0 = not read yet
-	Ports      int     `json:"ports"`    // outputs a layout can use
-	Applying   bool    `json:"applying"` // a layout
-	Unsaved    bool    `json:"unsaved"`
-	Saved      bool    `json:"saved"` // saved in this session, nothing changed since
-	Saving     bool    `json:"saving"`
+	Screen     string      `json:"screen"`
+	Brightness int         `json:"brightness"` // percent; -1 = not read yet; the target during a fade
+	Fading     bool        `json:"fading"`
+	ColorTemp  string      `json:"colorTemp"`
+	Kelvin     int         `json:"kelvin"` // 0 = custom, or not read yet
+	Red        int         `json:"red"`    // 0-255; -1 = not read yet
+	Green      int         `json:"green"`
+	Blue       int         `json:"blue"`
+	Pattern    string      `json:"pattern"`  // test pattern, a nova.TestModeNames key; "off" = none
+	Gamma      float64     `json:"gamma"`    // 0 = not read yet
+	Ports      int         `json:"ports"`    // outputs a layout can use
+	Applying   bool        `json:"applying"` // a layout or card configuration; nothing else gets through
+	Job        string      `json:"job"`      // what a long command is doing; "" = none
+	Checking   bool        `json:"checking"` // comparing the cards' configurations
+	Check      string      `json:"check"`    // "quick" leaves out the large scan tables, "full"; "" = not compared
+	File       *ConfigFile `json:"file"`
+	Identify   string      `json:"identify"` // the card being pointed out, e.g. "1.05"
+	Unsaved    bool        `json:"unsaved"`
+	Saved      bool        `json:"saved"` // saved in this session, nothing changed since
+	Saving     bool        `json:"saving"`
 
 	Config  bool     `json:"config"`  // Configuration mode
 	Changes []Change `json:"changes"` // since entering it, or since the last save

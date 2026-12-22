@@ -7,6 +7,7 @@
   let dialog: HTMLDialogElement
   let busy = $state(false)
   const blocked = $derived(busy || s.phase !== 'connected')
+  const cardsSent = $derived(s.changes.some((c) => c.what === 'Card configuration'))
   const covered = $derived(s.screen === 'black' || s.screen === 'freeze')
 
   $effect(() => dialog.showModal())
@@ -25,13 +26,14 @@
       <div><span>{c.what}</span><span class="to">{c.from ? `${c.from} to ${c.to}` : c.to}</span></div>
     {/each}
     {#if draft.dirty}<div><span>Layout edits</span><span class="warn">not applied, will be lost</span></div>{/if}
+    {#if cardsSent}<p>Only a power cycle of the cabinets undoes the card configuration.</p>{/if}
     {#if ui.error}<p class="err">{ui.error}</p>{/if}
   </div>
   <footer>
     <button disabled={busy} onclick={onclose}>Cancel</button>
-    <button disabled={blocked} onclick={() => leave('revert')}>Revert</button>
+    {#if !cardsSent || s.changes.length > 1}<button disabled={blocked} onclick={() => leave('revert')}>Revert</button>{/if}
     <button disabled={busy} onclick={() => leave('keep')}>Keep live</button>
-    <button class="save" disabled={blocked || s.fading || covered} title={covered ? 'Return the screen to Normal first' : ''} onclick={() => leave('save')}>{s.applying ? 'Applying…' : s.saving ? 'Saving…' : 'Save to flash'}</button>
+    <button class="save" disabled={blocked || s.fading || covered} title={covered ? 'Return the screen to Normal first' : ''} onclick={() => leave('save')}>{s.applying ? 'Please wait…' : s.saving ? 'Saving…' : 'Save to flash'}</button>
   </footer>
 </dialog>
 

@@ -10,9 +10,11 @@ NovaCTL is not made by or affiliated with NovaStar.
 The app shows the wall's cabinets with their temperature and voltage, and
 controls brightness (with an optional fade), freeze and blackout. Configuration
 mode sets the cabinet layout and cabling, colour temperature, RGB and test
-patterns.
+patterns, compares the receiving cards' configurations, and copies one cabinet's
+configuration or an `.rcfgx` file to the others.
 
-Changes are live only until you save them to the controller's flash. Quitting
+Changes are live only until you save them to flash. "Revert" undoes them, except
+a card configuration: power-cycle the cabinets to get the saved one back. Quitting
 never changes the wall.
 
 It needs macOS 13 or later, on Apple silicon or Intel. Open the DMG and drag
@@ -23,9 +25,11 @@ NovaCTL to Applications. Connect the controller by USB or to the same network.
 | | |
 |---|---|
 | VX4S-N over USB, everyday controls | works on a real wall |
-| Configuration mode | simulated wall only |
+| Layout | works on a real wall |
+| Sending a card configuration in the app | works on a real wall (VX1000) |
+| Colour, test patterns in the app | simulated wall only |
 | Network connection | simulated controller only |
-| VX1000 | not tested |
+| VX1000 over USB | reading and sending a card configuration work on a real wall |
 
 A controller on the network has no password: anyone on that network can control
 the wall.

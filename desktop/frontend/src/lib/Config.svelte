@@ -1,22 +1,24 @@
 <script lang="ts">
   import { onMount, untrack } from 'svelte'
   import type { wall } from '../../wailsjs/go/models'
-  import { ui, wallState, setLayout } from './wall.svelte'
+  import { ui, wallState, setLayout, sendProblem } from './wall.svelte'
   import { draft } from './draft.svelte'
   import Layout from './Layout.svelte'
+  import Cabinets from './Cabinets.svelte'
   import Processor from './Processor.svelte'
 
   let { s }: { s: wall.State } = $props()
   const tabs = [
     { id: 'layout', name: 'Layout', icon: 'M2 2h5v5H2zM9 2h5v5H9zM2 9h5v5H2zM9 9h5v5H9z' },
     { id: 'processor', name: 'Processor', icon: 'M4 4h8v8H4zM6 1v3M10 1v3M6 12v3M10 12v3M1 6h3M1 10h3M12 6h3M12 10h3' },
+    { id: 'cabinets', name: 'Cabinets', icon: 'M2 3h12v10H2zM2 8h12M8 3v10' },
   ] as const
 
   onMount(() => draft.load(s))
   $effect(() => { const now = s; untrack(() => draft.follow(now)) })
 
   const problem = $derived(draft.problem(s))
-  const blocked = $derived(s.phase !== 'connected' || s.saving || s.applying || s.fading || s.screen === 'black' || s.screen === 'freeze')
+  const blocked = $derived(s.phase !== 'connected' || s.saving || !!s.job || s.fading || s.screen === 'black' || s.screen === 'freeze')
   const retry = $derived(s.changes.some((c) => c.to === 'partly sent'))
 
   async function apply() {
@@ -36,6 +38,8 @@
     <span>{tabs.find((t) => t.id === ui.tab)?.name}</span>
     <div class="right">
       {#if ui.error}<span class="err error" title={ui.error}>{ui.error}</span>
+      {:else if ui.tab !== 'layout' && s.job}<span class="dim error">{s.job}…</span>
+      {:else if ui.tab === 'cabinets' && sendProblem(s)}<span class="warn error" title={sendProblem(s)}>{sendProblem(s)}</span>
       {:else if ui.tab === 'layout' && draft.dirty && problem}<span class="warn error">{problem}</span>{/if}
       {#if ui.tab === 'layout'}
         <button disabled={!draft.dirty || s.applying} onclick={() => { ui.error = ''; draft.load(s) }}>Discard</button>
@@ -44,7 +48,7 @@
       {/if}
     </div>
   </div>
-  {#if ui.tab === 'layout'}<Layout {s} />{:else}<Processor {s} />{/if}
+  {#if ui.tab === 'layout'}<Layout {s} />{:else if ui.tab === 'cabinets'}<Cabinets {s} />{:else}<Processor {s} />{/if}
 </div>
 
 <style>

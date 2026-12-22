@@ -70,6 +70,8 @@ type Client struct {
 	Retries int
 	// MaxPacket is the largest data length per request; 0 = DefaultMaxPacket.
 	MaxPacket int
+	// MaxRead is the same for reads only, if larger; see ReadMaxPacket.
+	MaxRead int
 }
 
 func NewClient(t Transport) *Client {
@@ -106,13 +108,33 @@ func (c *Client) maxPacket() int {
 	return DefaultMaxPacket
 }
 
+// ReadMaxPacket asks a controller for the largest packet it takes
+// (ControllerProcessor.ReadMaxPackageSize): 1024 on the VX1000. It returns
+// DefaultMaxPacket if the controller doesn't say.
+func (c *Client) ReadMaxPacket(sender byte) int {
+	b, err := c.Read(Sender(sender), regPacketSize, 3)
+	if err != nil || b[0] != 0xA8 {
+		return DefaultMaxPacket
+	}
+	return max(DefaultMaxPacket, min(1024, int(binary.LittleEndian.Uint16(b[1:]))))
+}
+
+const regPacketSize uint32 = 0x00000006
+
 // Read reads n bytes from register addr on t, in parts of at most
 // MaxPacket bytes.
 func (c *Client) Read(t Target, addr uint32, n int) ([]byte, error) {
 	out := make([]byte, 0, n)
 	for off := 0; off < n || n == 0; {
-		part := min(n-off, c.maxPacket())
+		part := min(n-off, max(c.maxPacket(), c.MaxRead))
 		b, err := c.readPart(t, addr+uint32(off), part)
+		if ae := (AckError{}); part > c.maxPacket() && errors.As(err, &ae) {
+			// This device doesn't take the larger packets after all.
+			part = min(n-off, c.maxPacket())
+			if b, err = c.readPart(t, addr+uint32(off), part); err == nil {
+				c.MaxRead = 0
+			}
+		}
 		if err != nil {
 			return nil, err
 		}

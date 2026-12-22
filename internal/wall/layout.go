@@ -135,12 +135,14 @@ func (e *Engine) SetLayout(grid [][]nova.Slot) error {
 // a blackout or freeze through a layout change isn't known.
 func (e *Engine) canArrange() error {
 	switch {
+	case e.s.Job != "":
+		return errBusy
 	case e.s.Phase != Connected:
 		return errors.New("wait until the wall has been read")
 	case e.fade != nil:
-		return errors.New("wait for the fade to end before changing the layout")
+		return errors.New("wait for the fade to end first")
 	case e.s.Screen == ScreenBlack || e.s.Screen == ScreenFreeze:
-		return errors.New("return the screen to Normal before changing the layout")
+		return errors.New("return the screen to Normal first")
 	}
 	return nil
 }
@@ -150,9 +152,9 @@ func (e *Engine) canArrange() error {
 func (e *Engine) sendLayout(ws []nova.LayoutWrite) error {
 	e.layoutBroken = true
 	e.s.Unsaved, e.s.Saved, e.layoutUnsaved = true, false, true
-	e.s.Applying = true
+	e.s.Applying, e.s.Job = true, "Applying the layout"
 	e.publish()
-	defer func() { e.s.Applying = false }()
+	defer func() { e.s.Applying, e.s.Job = false, "" }()
 	if err := e.c.ApplyLayout(ws, func(time.Duration) { time.Sleep(e.t.Settle) }, nil); err != nil {
 		return fmt.Errorf("the layout was only partly sent: %w", err)
 	}

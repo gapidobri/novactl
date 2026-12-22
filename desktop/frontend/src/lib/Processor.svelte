@@ -9,7 +9,7 @@
   const MAX = 9900
 
   const disabled = $derived((s.phase !== 'connected' && s.phase !== 'reading') || s.saving || s.applying || s.red < 0)
-  const patternsOff = $derived(disabled || s.screen === 'black' || s.screen === 'freeze')
+  const patternsOff = $derived(disabled || !!s.job || s.screen === 'black' || s.screen === 'freeze')
 
   // While a slider moves, only its newest position is sent, and the panel
   // shows that position rather than the wall's slightly older one.
