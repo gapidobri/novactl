@@ -9,7 +9,8 @@ NovaCTL is not made by or affiliated with NovaStar.
 
 The app shows the wall's cabinets with their temperature and voltage, and
 controls brightness (with an optional fade), freeze and blackout. Configuration
-mode sets colour temperature, RGB and test patterns.
+mode sets the cabinet layout and cabling, colour temperature, RGB and test
+patterns.
 
 Changes are live only until you save them to the controller's flash. Quitting
 never changes the wall.

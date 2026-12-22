@@ -8,7 +8,8 @@ import (
 	"novactl/internal/nova"
 )
 
-// Configuration mode: colour and test patterns reach the wall at once. The
+// Configuration mode: colour and test patterns reach the wall at once, a
+// layout when it is applied. The
 // settings on entering are kept, so that leaving can put them back.
 
 func colorName(v nova.RGB) string {
@@ -30,7 +31,7 @@ func (e *Engine) gotColor(v nova.RGB) {
 
 // current is what the wall is set to, or is fading to.
 func (e *Engine) current() settings {
-	s := settings{bri: e.bri, rgb: e.rgb, unsaved: e.s.Unsaved, saved: e.s.Saved}
+	s := settings{layoutUnsaved: e.layoutUnsaved, bri: e.bri, rgb: e.rgb, unsaved: e.s.Unsaved, saved: e.s.Saved}
 	if e.fade != nil {
 		s.bri = e.fade.to
 	}
@@ -39,7 +40,13 @@ func (e *Engine) current() settings {
 
 func (e *Engine) changes() []Change {
 	out := []Change{}
-	if e.entry == nil || !e.briOK || !e.rgbOK {
+	if e.entry == nil {
+		return out
+	}
+	if e.layoutChanged() {
+		out = append(out, e.layoutChange())
+	}
+	if !e.briOK || !e.rgbOK {
 		return out
 	}
 	was, is := *e.entry, e.current()
@@ -65,7 +72,7 @@ func (e *Engine) EnterConfig() error {
 			return errors.New("can't configure: the wall's settings haven't been read yet")
 		}
 		now := e.current()
-		e.entry = &now
+		e.entry, e.oldLayout = &now, nil
 		return nil
 	})
 }
@@ -96,7 +103,7 @@ func (e *Engine) leave(how string) error {
 	}
 	if e.c == nil {
 		if how == LeaveKeep {
-			e.entry = nil
+			e.entry, e.oldLayout = nil, nil
 			return nil
 		}
 		return errNotConnected
@@ -124,7 +131,7 @@ func (e *Engine) leave(how string) error {
 	default:
 		return fmt.Errorf("unknown way to leave: %q", how)
 	}
-	e.entry = nil
+	e.entry, e.oldLayout = nil, nil
 	return nil
 }
 
@@ -133,6 +140,11 @@ func (e *Engine) revert(to settings) error {
 		return nil
 	}
 	e.fade, e.s.Fading = nil, false
+	if e.layoutChanged() {
+		if err := e.revertLayout(); err != nil {
+			return err
+		}
+	}
 	if to.bri != e.bri {
 		if err := e.finishBrightness(to.bri); err != nil {
 			return err
@@ -144,7 +156,7 @@ func (e *Engine) revert(to settings) error {
 			return err
 		}
 	}
-	e.s.Unsaved, e.s.Saved = to.unsaved, to.saved
+	e.s.Unsaved, e.s.Saved, e.layoutUnsaved = to.unsaved, to.saved, to.layoutUnsaved
 	e.logf("", "Configuration changes reverted")
 	return nil
 }

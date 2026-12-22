@@ -67,6 +67,8 @@ func NewFakeVX4SN() *FakeController {
 			}(),
 			regDviOffsetX: {0, 0},
 			regDviOffsetY: {0, 0},
+			regDviWidth:   le16(640), regDviHeight: le16(128), regRealDviWidth: le16(640),
+			regVideoEnclose: append(le16(640), le16(128)...),
 			regPortEnable: append(append([]byte{0}, append(append(le16(384), le16(128)...), append(le16(0), le16(0)...)...)...),
 				append([]byte{0}, append(append(le16(256), le16(128)...), append(le16(384), le16(0)...)...)...)...),
 			regSenderVersionInfo: func() []byte {

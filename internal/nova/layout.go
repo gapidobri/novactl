@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -35,7 +36,7 @@ const (
 	regRealDviWidth  uint32 = 0x0200002C
 	regPortEnable    uint32 = 0x02000050 // PortEnableAddr; then width, height, offset X, Y (LE16)
 	portRegStride           = 9          // PortOccupancy
-	layoutMaxPorts          = 4          // ports past NewPortOccupancy use other bases
+	LayoutPorts             = 4          // ports past NewPortOccupancy use other bases
 	regPortCardCount uint32 = 0x03100000 // NumberOfCardOrBoardInPortAddr, 2 bytes per port
 	regVideoEnclose  uint32 = 0x020001EC // SenderVideoEnclosingAddr: screen width, height
 	regTopoEnd       uint32 = 0x020000AE // Sender_TopoEndCmdAddraAddr
@@ -67,7 +68,10 @@ func (c *Client) PortLayout(sender, port byte, n int) ([]CardPos, error) {
 
 // Slot is one cabinet in a layout grid: port and card, both 1-based (card =
 // position in the port's cabling order).
-type Slot struct{ Port, Card int }
+type Slot struct {
+	Port int `json:"port"`
+	Card int `json:"card"`
+}
 
 func (s Slot) String() string { return fmt.Sprintf("%d.%d", s.Port, s.Card) }
 
@@ -155,8 +159,8 @@ func BuildLayout(grid [][]Slot, cabW, cabH, offX, offY int) (*ScreenLayout, erro
 	byPort := map[int]map[int]cell{}
 	for r, row := range grid {
 		for c, s := range row {
-			if s.Port > layoutMaxPorts {
-				return nil, fmt.Errorf("%v: only ports 1-%d are supported", s, layoutMaxPorts)
+			if s.Port > LayoutPorts {
+				return nil, fmt.Errorf("%v: only ports 1-%d are supported", s, LayoutPorts)
 			}
 			if byPort[s.Port] == nil {
 				byPort[s.Port] = map[int]cell{}
@@ -263,14 +267,60 @@ func (l *ScreenLayout) Writes(sender byte) []LayoutWrite {
 		out = append(out, w(regPortCoords+uint32(p.Port-1)*portCoordsSize, tbl,
 			fmt.Sprintf("port %d card positions", p.Port)))
 	}
-	out = append(out,
-		LayoutWrite{T: Target{Sender: proto.BroadcastSender, DeviceType: proto.DevCard, Port: proto.BroadcastPort, Card: proto.BroadcastCard},
+	return append(out, layoutEnd(s, append(le16(l.Width()), le16(l.Height())...))...)
+}
+
+// layoutEnd makes the cards and the controller take on the values written.
+func layoutEnd(s Target, enclose []byte) []LayoutWrite {
+	return []LayoutWrite{
+		{T: Target{Sender: proto.BroadcastSender, DeviceType: proto.DevCard, Port: proto.BroadcastPort, Card: proto.BroadcastCard},
 			Addr: regRecalculate, Data: []byte{0xAA}, Reserved: recalcPackID, After: 3 * time.Second,
 			What: "cards: recalculate parameters"},
-		w(regVideoEnclose, append(le16(l.Width()), le16(l.Height())...), "video enclosing size"),
-		LayoutWrite{T: Sender(proto.BroadcastSender), Addr: regTopoEnd, Data: []byte{1}, What: "topology end"},
-	)
-	return out
+		{T: s, Addr: regVideoEnclose, Data: enclose, What: "video enclosing size"},
+		{T: Sender(proto.BroadcastSender), Addr: regTopoEnd, Data: []byte{1}, What: "topology end"},
+	}
+}
+
+// LayoutBackup is what the registers of a layout change held before it. It
+// doesn't depend on the old layout being a grid.
+type LayoutBackup struct{ regs []LayoutWrite }
+
+// Add reads the registers that ws will overwrite and aren't in b yet. On
+// error b is unchanged.
+func (b *LayoutBackup) Add(c *Client, ws []LayoutWrite) error {
+	regs := slices.Clone(b.regs)
+	for _, w := range ws {
+		if w.Addr == regRecalculate || w.Addr == regTopoEnd { // commands, not values
+			continue
+		}
+		if slices.ContainsFunc(regs, func(o LayoutWrite) bool { return o.Addr == w.Addr }) {
+			continue
+		}
+		old, err := c.Read(w.T, w.Addr, len(w.Data))
+		if err != nil {
+			return fmt.Errorf("%s (0x%08X): %w", w.What, w.Addr, err)
+		}
+		regs = append(regs, LayoutWrite{T: w.T, Addr: w.Addr, Data: old, What: w.What})
+	}
+	b.regs = regs
+	return nil
+}
+
+// Writes is the request sequence that puts the old values back, in the same
+// order as ScreenLayout.Writes.
+func (b *LayoutBackup) Writes() []LayoutWrite {
+	var areas, tables, end []LayoutWrite
+	for _, r := range b.regs {
+		switch {
+		case r.Addr == regVideoEnclose:
+			end = layoutEnd(r.T, r.Data)
+		case len(r.Data) == portCoordsSize:
+			tables = append(tables, r)
+		default:
+			areas = append(areas, r)
+		}
+	}
+	return slices.Concat(areas, tables, end)
 }
 
 // WriteReserved writes like Write, with frame byte 11 set (NovaLCT's
@@ -352,8 +402,8 @@ func (c *Client) ReadScreenOffset(sender byte) (x, y int, err error) {
 // its first n cards.
 func (c *Client) ReadPortRegion(sender byte, port, n int) (PortRegion, error) {
 	pr := PortRegion{Port: port}
-	if port < 1 || port > layoutMaxPorts {
-		return pr, fmt.Errorf("port %d: the layout is only known for ports 1-%d", port, layoutMaxPorts)
+	if port < 1 || port > LayoutPorts {
+		return pr, fmt.Errorf("port %d: the layout is only known for ports 1-%d", port, LayoutPorts)
 	}
 	s := Sender(sender)
 	base := regPortEnable + uint32(portRegStride*(port-1))
@@ -376,8 +426,8 @@ func (c *Client) ReadPortRegion(sender byte, port, n int) (PortRegion, error) {
 // port (1-based). The value can be left over from an earlier wall: NovaLCT
 // only writes the ports it uses.
 func (c *Client) ConfiguredCards(sender byte, port int) (int, error) {
-	if port < 1 || port > layoutMaxPorts {
-		return 0, fmt.Errorf("port %d: the layout is only known for ports 1-%d", port, layoutMaxPorts)
+	if port < 1 || port > LayoutPorts {
+		return 0, fmt.Errorf("port %d: the layout is only known for ports 1-%d", port, LayoutPorts)
 	}
 	return c.readU16(Sender(sender), regPortCardCount+uint32(2*(port-1)))
 }
@@ -399,7 +449,7 @@ func (c *Client) ReadScreenLayout(sender byte, counts map[int]int, cabW, cabH in
 	}
 	sort.Ints(ports)
 	for _, p := range ports {
-		if p > layoutMaxPorts {
+		if p > LayoutPorts {
 			continue
 		}
 		pr, err := c.ReadPortRegion(sender, p, counts[p])

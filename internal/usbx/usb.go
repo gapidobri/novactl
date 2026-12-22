@@ -272,6 +272,9 @@ func (d *Device) Close() error {
 	return d.ctx.Close()
 }
 
+// SetTimeout changes Options.Timeout, for a request that takes longer.
+func (d *Device) SetTimeout(t time.Duration) { d.timeout = t }
+
 // SetMode switches framing (used by diagnostics to try both).
 func (d *Device) SetMode(m Mode) { d.ex = newExchanger(d, m) }
 

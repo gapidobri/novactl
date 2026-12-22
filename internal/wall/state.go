@@ -90,7 +90,7 @@ type LogEntry struct {
 // Change is one setting changed in Configuration mode.
 type Change struct {
 	What string `json:"what"`
-	From string `json:"from"`
+	From string `json:"from"` // may be ""
 	To   string `json:"to"`
 }
 
@@ -116,8 +116,10 @@ type State struct {
 	Red        int     `json:"red"`    // 0-255; -1 = not read yet
 	Green      int     `json:"green"`
 	Blue       int     `json:"blue"`
-	Pattern    string  `json:"pattern"` // test pattern, a nova.TestModeNames key; "off" = none
-	Gamma      float64 `json:"gamma"`   // 0 = not read yet
+	Pattern    string  `json:"pattern"`  // test pattern, a nova.TestModeNames key; "off" = none
+	Gamma      float64 `json:"gamma"`    // 0 = not read yet
+	Ports      int     `json:"ports"`    // outputs a layout can use
+	Applying   bool    `json:"applying"` // a layout
 	Unsaved    bool    `json:"unsaved"`
 	Saved      bool    `json:"saved"` // saved in this session, nothing changed since
 	Saving     bool    `json:"saving"`

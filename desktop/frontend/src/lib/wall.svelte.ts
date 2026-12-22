@@ -8,6 +8,7 @@ export const ui = $state({
   overlay: 'status' as Overlay,
   selected: '', // card id
   cards: true,
+  tab: 'layout' as 'layout' | 'processor', // of Configuration mode
   error: '', // of the last command, if it failed
 })
 
@@ -72,6 +73,7 @@ export const enterConfig = () => quiet(App.EnterConfig())
 export const leaveConfig = (how: string) => quiet(App.LeaveConfig(how))
 export const setKelvin = (k: number) => quiet(App.SetKelvin(k))
 export const setColor = (r: number, g: number, b: number) => quiet(App.SetColor(r, g, b))
+export const setLayout = (grid: { port: number, card: number }[][]) => quiet(App.SetLayout(grid))
 export const setPattern = (name: string) => quiet(App.SetPattern(name))
 
 export const cardId = (c: wall.Card) => `${c.port}.${String(c.card).padStart(2, '0')}`

@@ -41,6 +41,10 @@ func (a *App) LeaveConfig(how string) error { return a.engine.LeaveConfig(how) }
 func (a *App) SetKelvin(k int) error        { return a.engine.SetKelvin(k) }
 func (a *App) SetPattern(name string) error { return a.engine.SetPattern(name) }
 
+// SetLayout takes rows of cabinets, each with its port and place in the
+// port's cabling order, from 1.
+func (a *App) SetLayout(grid [][]nova.Slot) error { return a.engine.SetLayout(grid) }
+
 // SetColor takes 0-255 for each channel.
 func (a *App) SetColor(r, g, b int) error {
 	for _, v := range []int{r, g, b} {

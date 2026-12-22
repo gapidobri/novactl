@@ -20,6 +20,8 @@ export function SetColor(arg1:number,arg2:number,arg3:number):Promise<void>;
 
 export function SetKelvin(arg1:number):Promise<void>;
 
+export function SetLayout(arg1:Array<any>):Promise<void>;
+
 export function SetPattern(arg1:string):Promise<void>;
 
 export function SetScreen(arg1:string):Promise<void>;

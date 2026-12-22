@@ -38,6 +38,10 @@ export function SetKelvin(arg1) {
   return window['go']['main']['App']['SetKelvin'](arg1);
 }
 
+export function SetLayout(arg1) {
+  return window['go']['main']['App']['SetLayout'](arg1);
+}
+
 export function SetPattern(arg1) {
   return window['go']['main']['App']['SetPattern'](arg1);
 }

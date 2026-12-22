@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { wall } from '../../wailsjs/go/models'
   import { ui, leaveConfig } from './wall.svelte'
+  import { draft } from './draft.svelte'
 
   let { s, onclose }: { s: wall.State, onclose: () => void } = $props()
   let dialog: HTMLDialogElement
@@ -21,15 +22,16 @@
   <h2>Unsaved changes</h2>
   <div class="changes">
     {#each s.changes as c (c.what)}
-      <div><span>{c.what}</span><span class="to">{c.from} to {c.to}</span></div>
+      <div><span>{c.what}</span><span class="to">{c.from ? `${c.from} to ${c.to}` : c.to}</span></div>
     {/each}
+    {#if draft.dirty}<div><span>Layout edits</span><span class="warn">not applied, will be lost</span></div>{/if}
     {#if ui.error}<p class="err">{ui.error}</p>{/if}
   </div>
   <footer>
     <button disabled={busy} onclick={onclose}>Cancel</button>
     <button disabled={blocked} onclick={() => leave('revert')}>Revert</button>
     <button disabled={busy} onclick={() => leave('keep')}>Keep live</button>
-    <button class="save" disabled={blocked || s.fading || covered} title={covered ? 'Return the screen to Normal first' : ''} onclick={() => leave('save')}>{s.saving ? 'Saving…' : 'Save to flash'}</button>
+    <button class="save" disabled={blocked || s.fading || covered} title={covered ? 'Return the screen to Normal first' : ''} onclick={() => leave('save')}>{s.applying ? 'Applying…' : s.saving ? 'Saving…' : 'Save to flash'}</button>
   </footer>
 </dialog>
 

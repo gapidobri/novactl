@@ -35,13 +35,14 @@ type Timing struct {
 	FadeStep   time.Duration
 	SavePoll   time.Duration
 	SavePolls  int
+	Settle     time.Duration // after changing the layout
 	maxLogSize int
 }
 
 var DefaultTiming = Timing{
 	Poll: 2 * time.Second, Rescan: 3 * time.Second, RetryCard: 10 * time.Second,
 	FadeStep: 25 * time.Millisecond,
-	SavePoll: 100 * time.Millisecond, SavePolls: 60, maxLogSize: 500,
+	SavePoll: 100 * time.Millisecond, SavePolls: 60, Settle: 3 * time.Second, maxLogSize: 500,
 }
 
 var (
@@ -71,6 +72,7 @@ type settings struct {
 	bri            byte
 	rgb            nova.RGB
 	unsaved, saved bool
+	layoutUnsaved  bool
 }
 
 // Engine owns the connection. Everything below mu is touched only by the Run
@@ -89,24 +91,29 @@ type Engine struct {
 	state      State
 	temp, volt History
 
-	link    Link
-	c       *nova.Client
-	s       State // Cards and Log are filled in by publish
-	cards   []*card
-	log     []LogEntry
-	bri     byte
-	briOK   bool
-	fade    *fade
-	rgb     nova.RGB
-	rgbOK   bool
-	entry   *settings // what Revert goes back to; nil outside Configuration mode
-	rgbLog  time.Time // when the newest log line became a colour change; zero = it isn't one
-	rgbFrom nova.RGB  // where that line starts
-	want    string    // serial of the controller to come back to
-	pick    string    // device ID the user picked
-	scan    chan scanResult
-	scanned bool
-	now     func() time.Time
+	link  Link
+	c     *nova.Client
+	s     State // Cards and Log are filled in by publish
+	cards []*card
+	log   []LogEntry
+	bri   byte
+	briOK bool
+	fade  *fade
+	rgb   nova.RGB
+	rgbOK bool
+	entry *settings // what Revert goes back to; nil outside Configuration mode
+	// oldLayout is the layout on entering Configuration mode; nil until a new
+	// one is applied.
+	oldLayout     *oldLayout
+	layoutUnsaved bool      // in the controller's flash; the rest is in the cards'
+	layoutBroken  bool      // a change stopped half way
+	rgbLog        time.Time // when the newest log line became a colour change; zero = it isn't one
+	rgbFrom       nova.RGB  // where that line starts
+	want          string    // serial of the controller to come back to
+	pick          string    // device ID the user picked
+	scan          chan scanResult
+	scanned       bool
+	now           func() time.Time
 }
 
 type scanResult struct {
@@ -360,7 +367,7 @@ func (e *Engine) open(id string) {
 	if !same { // a different wall
 		e.cards = nil
 		e.s.Width, e.s.Height, e.s.Unsaved = 0, 0, false
-		e.entry = nil
+		e.entry, e.oldLayout, e.layoutUnsaved, e.layoutBroken = nil, nil, false, false
 	}
 	e.briOK, e.s.Brightness, e.s.Saved = false, -1, false
 	e.s.Screen, e.s.Pattern, e.s.Gamma, e.s.Firmware = ScreenUnknown, "off", 0, ""
@@ -482,6 +489,7 @@ func (e *Engine) readWall(ctx context.Context) error {
 	for _, c := range e.cards {
 		old[c.id()] = c
 	}
+	e.s.Ports = min(nova.OutputPorts(h.ModelID), nova.LayoutPorts)
 	var cards []*card
 	regions := map[int]nova.PortRegion{}
 	for port := 1; port <= nova.OutputPorts(h.ModelID); port++ {
@@ -922,7 +930,8 @@ func (e *Engine) SetScreen(mode string) error {
 	})
 }
 
-// Save stores the cards' current settings in their flash.
+// Save stores the cards' current settings in their flash, and a new layout in
+// the controller's.
 func (e *Engine) Save() error {
 	return e.command(func() error {
 		return e.save()
@@ -940,6 +949,9 @@ func (e *Engine) save() error {
 	if e.fade != nil { // it would store a level on the way
 		return errors.New("wait for the fade to end before saving")
 	}
+	if e.layoutBroken {
+		return errors.New("the layout was only partly sent: apply it again or revert before saving")
+	}
 	e.s.Saving = true
 	e.publish()
 	defer func() { e.s.Saving = false }()
@@ -952,7 +964,12 @@ func (e *Engine) save() error {
 	if _, err := e.c.WaitSaved(p.target(), e.t.SavePoll, e.t.SavePolls, nil); err != nil {
 		return fmt.Errorf("save: %w", err)
 	}
-	e.s.Unsaved, e.s.Saved = false, true
+	if e.layoutUnsaved {
+		if err := e.saveLayout(); err != nil {
+			return err
+		}
+	}
+	e.s.Unsaved, e.s.Saved, e.oldLayout = false, true, nil
 	if e.entry != nil { // the saved state is what Revert goes back to now
 		now := e.current()
 		e.entry = &now

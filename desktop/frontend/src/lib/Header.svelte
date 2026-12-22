@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { wall } from '../../wailsjs/go/models'
   import { ui, save, rescan, pick, enterConfig, leaveConfig } from './wall.svelte'
+  import { draft } from './draft.svelte'
   import LeaveDialog from './LeaveDialog.svelte'
 
   let { s }: { s: wall.State } = $props()
@@ -15,7 +16,7 @@
 
   function configure() {
     if (!s.config) enterConfig()
-    else if (s.changes.length) {
+    else if (s.changes.length || draft.dirty) {
       ui.error = ''
       leaving = true
     } else leaveConfig('keep')
@@ -54,11 +55,11 @@
   </div>
   <div class="flash">
     {#if s.saving}<span class="dim">Saving…</span>
-    {:else if s.unsaved}<button class="warn" disabled={s.phase !== 'connected' || s.screen !== 'normal' || s.fading}
+    {:else if s.unsaved}<button class="warn" disabled={s.phase !== 'connected' || s.screen !== 'normal' || s.fading || s.applying}
         title={s.screen !== 'normal' ? 'Return the screen to Normal first' : 'Save to flash'} onclick={save}>Not saved to flash</button>
     {:else if s.saved}<span class="dim">Saved</span>{/if}
   </div>
-  <button class={['configure', { active: s.config }]} disabled={!s.config && s.phase !== 'connected' || s.saving} onclick={configure}>{s.config ? 'Done configuring' : 'Configure'}</button>
+  <button class={['configure', { active: s.config }]} disabled={!s.config && s.phase !== 'connected' || s.saving || s.applying} onclick={configure}>{s.config ? 'Done configuring' : 'Configure'}</button>
 </header>
 {#if leaving}<LeaveDialog {s} onclose={() => (leaving = false)} />{/if}
 

@@ -35,7 +35,7 @@ func NewFakeWall() *FakeWall {
 			s.Ports[p] = append(s.Ports[p], FakeCard{Regs: regs})
 		}
 	}
-	coords := make([]byte, 2*portCoordsSize)
+	coords := make([]byte, LayoutPorts*portCoordsSize)
 	for i := range 2 * portCoordsSize / 4 {
 		row, col := i%perPort/cols, i%cols
 		if row == 1 { // cabling runs back along the second row
@@ -52,7 +52,9 @@ func NewFakeWall() *FakeWall {
 			regions = append(regions, le16(v)...)
 		}
 	}
-	s.Regs[regPortEnable] = regions
+	s.Regs[regPortEnable] = append(regions, make([]byte, 2*portRegStride)...) // ports 3 and 4 unused
+	s.Regs[regDviWidth], s.Regs[regRealDviWidth], s.Regs[regDviHeight] = le16(cols*cab), le16(cols*cab), le16(4*cab)
+	s.Regs[regVideoEnclose] = append(le16(cols*cab), le16(4*cab)...)
 	s.Regs[regPortCardCount] = append(append(le16(perPort), le16(perPort)...), 0, 0, 0, 0)
 	delete(s.Regs, regCardCountRead) // the VX4S-N doesn't support it
 	return &FakeWall{FakeController: fc, start: time.Now(), Dead: map[[2]int]bool{{1, 6}: true}}

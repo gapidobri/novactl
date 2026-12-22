@@ -3,6 +3,8 @@
   import { ui, wallState, refresh, cardId, temp, volt, healthClass, setScreen } from './wall.svelte'
   import { tempColor, voltColor, tempLegend, voltLegend, median } from './scale'
   import { patterns } from './patterns'
+  import { draft } from './draft.svelte'
+  import Cabling from './Cabling.svelte'
   import HoldButton from './HoldButton.svelte'
 
   let { s }: { s: wall.State } = $props()
@@ -11,20 +13,24 @@
   let vh = $state(0)
 
   const MARGIN = 20
+  // The Layout tab shows the layout being edited, not the wall's.
+  const cabling = $derived(s.config && ui.tab === 'layout' && draft.cols > 0)
+  const width = $derived(cabling ? draft.cols * draft.cabW : s.width)
+  const height = $derived(cabling ? draft.rows * draft.cabH : s.height)
   const scale = $derived.by(() => {
-    if (zoom !== 'fit' || !s.width || !s.height) return 1
+    if (zoom !== 'fit' || !width || !height) return 1
     // Small walls stop at a readable cabinet size instead of filling the view.
-    const biggest = Math.max(...s.cards.map((c) => Math.max(c.w, c.h)))
-    return Math.max(0.05, Math.min((vw - 2 * MARGIN) / s.width, (vh - 2 * MARGIN) / s.height, 160 / biggest))
+    const biggest = cabling ? Math.max(draft.cabW, draft.cabH) : Math.max(...s.cards.map((c) => Math.max(c.w, c.h)))
+    return Math.max(0.05, Math.min((vw - 2 * MARGIN) / width, (vh - 2 * MARGIN) / height, 160 / biggest))
   })
   // In Configuration the overlay follows the tab; Processor shows the pattern.
   const overlay = $derived(s.config ? 'id' : ui.overlay)
   const pattern = $derived(s.config && s.screen !== 'black' ? patterns.find((p) => p.id === s.pattern && p.id !== 'off') : undefined)
   const history = $derived(overlay === 'temp' || overlay === 'volt' ? wallState.history : null)
-  const usable = $derived(s.phase === 'connected' || s.phase === 'reading')
+  const usable = $derived((s.phase === 'connected' || s.phase === 'reading') && !s.applying)
   const selected = $derived(s.cards.find((c) => cardId(c) === ui.selected))
   const selectedInfo = $derived(selected ? ['', `port ${selected.port}`,
-    s.layoutKnown ? `x ${selected.x}  y ${selected.y}` : null,
+    s.layoutKnown && !cabling ? `x ${selected.x}  y ${selected.y}` : null,
     selected.health === 'missing' ? 'no reply' : `${temp(selected)} ${volt(selected)}`.trim() || null,
   ].filter((t) => t !== null).join('  ·  ') : '')
   const names: Record<string, string> = { normal: 'Normal', freeze: 'Freeze', black: 'Blackout', test: 'Test pattern' }
@@ -33,6 +39,7 @@
     s.phase === 'searching' ? s.problem || 'Looking for a controller…'
       : s.phase === 'choosing' ? 'More than one controller found'
       : s.phase === 'connecting' ? s.problem || 'Connecting…'
+      : s.applying ? 'Applying the layout…'
       : s.cards.length ? ''
       : s.phase === 'reading' ? 'Reading the wall…' : 'No receiving cards reply')
 
@@ -70,7 +77,7 @@
 <main>
   <div class="bar">
     {#if s.config}
-      <span class="dim">Overlay</span><span>{pattern ? 'Test pattern' : 'None'}</span>
+      <span class="dim">Overlay</span><span>{cabling ? 'Cabling' : pattern ? 'Test pattern' : 'None'}</span>
     {:else}
     <label class="dim">Overlay
       <select bind:value={ui.overlay} onchange={refresh}>
@@ -84,12 +91,14 @@
     {#if history && history.hi > history.lo}
       <span class="dim">Graphs: last 10 min, {overlay === 'temp' ? `${history.lo.toFixed(0)}–${history.hi.toFixed(0)} °C` : `${history.lo.toFixed(1)}–${history.hi.toFixed(1)} V`}</span>
     {/if}
-    {#if s.cards.length}<span class="dim">{s.layoutKnown ? `${s.width} × ${s.height}` : 'Cabling order'}</span>{/if}
+    {#if s.cards.length}<span class="dim">{cabling || s.layoutKnown ? `${width} × ${height}` : 'Cabling order'}</span>{/if}
     <select bind:value={zoom} aria-label="Zoom"><option value="fit">Fit</option><option value="100">100%</option></select>
   </div>
 
   <div class="view" bind:clientWidth={vw} bind:clientHeight={vh}>
-    {#if s.cards.length}
+    {#if cabling}
+      <div class={['edit', { stale: !usable }]}><Cabling {scale} locked={!usable} /></div>
+    {:else if s.cards.length}
       <div class={['wall', { stale: !usable }]} style:width="{s.width * scale}px" style:height="{s.height * scale}px">
         {#each s.cards as c, i (cardId(c))}
           {const t = $derived(tile(c))}
@@ -136,7 +145,8 @@
   .space { flex: 1; }
   .view { flex: 1; min-height: 0; position: relative; overflow: auto; display: flex; padding: 20px; }
   .wall { position: relative; flex: none; margin: auto; }
-  .wall.stale { opacity: .35; }
+  .edit { margin: auto; }
+  .stale { opacity: .35; }
   .tile { position: absolute; padding: 4px 5px; border: 0; border-radius: 0; overflow: hidden; display: flex; flex-direction: column; justify-content: space-between; align-items: flex-start; font-size: 11px; background: #26262A; }
   .tile:active { color: inherit; }
   .tile.missing, .tile.missing:active, .tile.hot:not(.plain) { background: #3B1F1D !important; }

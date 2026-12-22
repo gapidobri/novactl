@@ -24,6 +24,7 @@ type rig struct {
 	w      *nova.FakeWall
 	gone   bool
 	extra  []Device
+	fail   func(*proto.Frame) bool // requests that get no reply
 	writes []*proto.Frame
 }
 
@@ -54,7 +55,11 @@ func (l rigLink) Exchange(req []byte, n int) ([]byte, error) {
 	if l.r.gone {
 		return nil, errors.New("timeout")
 	}
-	if f, _, err := proto.DecodeRequest(req); err == nil && f.Op == proto.OpWrite {
+	f, _, err := proto.DecodeRequest(req)
+	if err == nil && l.r.fail != nil && l.r.fail(f) {
+		return nil, errors.New("timeout")
+	}
+	if err == nil && f.Op == proto.OpWrite {
 		l.r.writes = append(l.r.writes, f)
 	}
 	return l.r.w.Exchange(req, n)

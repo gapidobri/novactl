@@ -117,6 +117,8 @@ export namespace wall {
 	    blue: number;
 	    pattern: string;
 	    gamma: number;
+	    ports: number;
+	    applying: boolean;
 	    unsaved: boolean;
 	    saved: boolean;
 	    saving: boolean;
@@ -150,6 +152,8 @@ export namespace wall {
 	        this.blue = source["blue"];
 	        this.pattern = source["pattern"];
 	        this.gamma = source["gamma"];
+	        this.ports = source["ports"];
+	        this.applying = source["applying"];
 	        this.unsaved = source["unsaved"];
 	        this.saved = source["saved"];
 	        this.saving = source["saving"];

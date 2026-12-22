@@ -61,6 +61,9 @@ func Dial(host string, timeout time.Duration) (*Conn, error) {
 	return c, c.connect()
 }
 
+// SetTimeout changes Dial's timeout, for a request that takes longer.
+func (c *Conn) SetTimeout(t time.Duration) { c.timeout = t }
+
 func (c *Conn) connect() error {
 	nc, err := net.DialTimeout("tcp", c.addr, c.timeout)
 	if err != nil {
