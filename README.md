@@ -25,7 +25,7 @@ NovaCTL to Applications. Connect the controller by USB or to the same network.
 | | |
 |---|---|
 | VX4S-N over USB, everyday controls | works on a real wall |
-| Layout | works on a real wall |
+| Layout | works on a real wall (VX4S-N) |
 | Sending a card configuration in the app | works on a real wall (VX1000) |
 | Colour, test patterns in the app | simulated wall only |
 | Network connection | simulated controller only |
